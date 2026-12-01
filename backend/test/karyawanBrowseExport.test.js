@@ -52,16 +52,25 @@ test('Actual XLSX has 30 matching headers, correct field values, date formatting
     assert.equal(sheet.columnCount, 30)
     assert.equal(sheet.rowCount, 2)
     assert.deepEqual(sheet.getRow(1).values.slice(1), expected)
-    const value = label => sheet.getRow(2).getCell(expected.indexOf(label) + 1).value
+    const cell = label => sheet.getRow(2).getCell(expected.indexOf(label) + 1)
+    const value = label => cell(label).value
     for (const column of definitions) {
         if (['TglLahir', 'TglMasuk', 'TglKeluar', 'PKWT1', 'PKWT2'].includes(column.key)) continue
         assert.equal(value(column.label), sample[column.key])
     }
-    assert.equal(value('Tgl Lahir'), '02/01/1990')
-    assert.equal(value('Tgl Masuk'), '03/02/2020')
-    assert.equal(value('PKWT1'), '04/03/2026')
+    for (const [label, iso] of [
+        ['Tgl Lahir', '1990-01-02T00:00:00.000Z'],
+        ['Tgl Masuk', '2020-02-03T00:00:00.000Z'],
+        ['PKWT1', '2026-03-04T00:00:00.000Z'],
+    ]) {
+        assert.ok(value(label) instanceof Date, `${label} harus bertipe Date asli agar sort Excel sesuai`)
+        assert.equal(value(label).toISOString(), iso)
+        assert.equal(cell(label).numFmt, 'mm-dd-yy', `${label} harus memakai Short Date (built-in numFmtId 14)`)
+    }
     assert.ok(value('Tgl Keluar') == null || value('Tgl Keluar') === '')
     assert.ok(value('PKWT2') == null || value('PKWT2') === '')
+    assert.equal(cell('Tgl Keluar').numFmt, 'mm-dd-yy')
+    assert.equal(cell('PKWT2').numFmt, 'mm-dd-yy')
     for (const label of ['Nik', 'Kode Absensi', 'BPJS KES', 'BPJS TK', 'Identitas', 'RekeningBank', 'Telp']) assert.equal(typeof value(label), 'string')
     assert.ok(!sheet.getRow(1).values.includes('No'))
 })

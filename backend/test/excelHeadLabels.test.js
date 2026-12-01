@@ -42,3 +42,21 @@ test('Nilai Date tengah malam ditulis tanggal polos (dd/mm/yyyy), tanpa jejak 00
     assert.equal(ws.getRow(2).getCell(1).value, '01/10/2026')
     assert.equal(ws.getRow(2).getCell(2).value, '01/10/2026 08:30:15')
 })
+
+test('dateColumns menulis sel Date UTC murni berformat Short Date (tanpa geser zona waktu)', async () => {
+    const r = res()
+    const lokal = new Date(1990, 0, 2) // Date lokal seperti dari mysql2 di UTC+7
+    await sendExcel(
+        r,
+        'Karyawan',
+        ['Tgl Lahir', 'Tgl Masuk', 'Tgl Keluar'],
+        [{ 'Tgl Lahir': lokal, 'Tgl Masuk': '2020-02-03', 'Tgl Keluar': '0000-00-00' }],
+        { dateColumns: ['Tgl Lahir', 'Tgl Masuk', 'Tgl Keluar'] }
+    )
+    const ws = await load(r)
+    assert.equal(ws.getRow(2).getCell(1).value.toISOString(), '1990-01-02T00:00:00.000Z')
+    assert.equal(ws.getRow(2).getCell(1).numFmt, 'mm-dd-yy')
+    assert.equal(ws.getRow(2).getCell(2).value.toISOString(), '2020-02-03T00:00:00.000Z')
+    assert.equal(ws.getRow(2).getCell(2).numFmt, 'mm-dd-yy')
+    assert.ok(ws.getRow(2).getCell(3).value == null || ws.getRow(2).getCell(3).value === '')
+})

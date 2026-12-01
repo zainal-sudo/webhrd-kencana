@@ -16,9 +16,30 @@ import { formatTanggal } from './tanggal.js'
  * isi file sama persis dengan yang terlihat di tabel (termasuk search,
  * periode, sort & filter kolom yang sedang aktif).
  */
-export async function sendExcel(res, title, columns, rows, { columnWidths = {}, freezeHeader = false, headLabels, requestedColumns, numericColumns = [], numberFormats = {} } = {}) {
+// ExcelJS memetakan 'mm-dd-yy' ke built-in numFmtId 14 (Short Date di Excel).
+const SHORT_DATE_NUMFMT = 'mm-dd-yy'
+
+/** Konversi nilai tanggal (Date lokal mysql2 atau string YYYY-MM-DD) ke UTC midnight untuk serial Excel tanpa geser zona waktu. */
+function toExcelDate(v) {
+    if (v === null || v === undefined || v === '') return ''
+    if (Object.prototype.toString.call(v) === '[object Date]') {
+        if (Number.isNaN(v.getTime())) return ''
+        return new Date(Date.UTC(v.getFullYear(), v.getMonth(), v.getDate()))
+    }
+    const match = /^(\d{4})-(\d{2})-(\d{2})(?:$|[ T])/.exec(String(v).trim())
+    if (!match) return ''
+    const y = Number(match[1]), m = Number(match[2]), d = Number(match[3])
+    const dt = new Date(Date.UTC(y, m - 1, d))
+    if (Number.isNaN(dt.getTime()) || dt.getUTCFullYear() !== y || dt.getUTCMonth() + 1 !== m || dt.getUTCDate() !== d) {
+        return ''
+    }
+    return dt
+}
+
+export async function sendExcel(res, title, columns, rows, { columnWidths = {}, freezeHeader = false, headLabels, requestedColumns, numericColumns = [], dateColumns = [], numberFormats = {} } = {}) {
     columns = requestedExportColumns(requestedColumns, columns)
     const numericKeys = new Set(numericColumns)
+    const dateKeys = new Set(dateColumns)
     const wb = new ExcelJS.Workbook()
     wb.creator = 'Web HRD Kencana'
     wb.created = new Date()
@@ -41,6 +62,9 @@ export async function sendExcel(res, title, columns, rows, { columnWidths = {}, 
                 if (numericKeys.has(c)) {
                     const number = typeof v === 'number' ? v : Number(String(v).replace(',', '.'))
                     return Number.isFinite(number) ? number : ''
+                }
+                if (dateKeys.has(c)) {
+                    return toExcelDate(v)
                 }
                 if (v instanceof Date) {
                     if (isNaN(v.getTime())) return ''
@@ -67,7 +91,9 @@ export async function sendExcel(res, title, columns, rows, { columnWidths = {}, 
         for (const r of rows || []) {
             const v = r?.[c]
             let shown = v
-            if (v instanceof Date && !isNaN(v.getTime())) {
+            if (dateKeys.has(c)) {
+                shown = toExcelDate(v) ? '00/00/0000' : ''
+            } else if (v instanceof Date && !isNaN(v.getTime())) {
                 const p = (n) => String(n).padStart(2, '0')
                 const waktu = `${p(v.getHours())}:${p(v.getMinutes())}:${p(v.getSeconds())}`
                 shown = waktu === '00:00:00' ? formatTanggal(v) : `${formatTanggal(v)} ${waktu}`
@@ -79,8 +105,9 @@ export async function sendExcel(res, title, columns, rows, { columnWidths = {}, 
             const len = shown === null || shown === undefined ? 0 : String(shown).length
             if (len > w) w = len
         }
-        ws.getColumn(i + 1).width = columnWidths[c] ?? Math.max(8, w + 2)
-        if (numberFormats[c]) ws.getColumn(i + 1).numFmt = numberFormats[c]
+        ws.getColumn(i + 1).width = columnWidths[c] ?? Math.max(dateKeys.has(c) ? 12 : 8, w + 2)
+        const fmt = numberFormats[c] || (dateKeys.has(c) ? SHORT_DATE_NUMFMT : null)
+        if (fmt) ws.getColumn(i + 1).numFmt = fmt
     })
 
     const aman = String(title).replace(/[\\/:*?"<>|]/g, '').trim().replace(/\s+/g, '-') || 'data'

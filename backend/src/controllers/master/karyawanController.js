@@ -66,6 +66,7 @@ const EXPORT_LABELS = {
     NoNaker: 'BPJS TK', MasaKerja: 'Masa Kerja', PendidikanTerakhir: 'Pendidikan Terakhir',
 }
 const EXPORT_TEXT_KEYS = new Set(['Nik', 'Kd_Abs', 'NoBPJS', 'NoNaker', 'Telp', 'Identitas', 'RekeningBank'])
+const EXPORT_DATE_KEYS = new Set(['TglLahir', 'TglMasuk', 'TglKeluar', 'PKWT1', 'PKWT2'])
 
 const FROM_SQL = `FROM tkaryawan k
     LEFT JOIN tjabatan j ON j.jab_kode = k.kar_jab_kode
@@ -128,6 +129,9 @@ export const getKaryawanList = async (req, res, next) => {
                 row[key] != null && EXPORT_TEXT_KEYS.has(key) ? String(row[key]) : row[key],
             ])))
             return sendExcel(res, 'Karyawan', headers, rows, {
+                dateColumns: keys
+                    .filter((key) => EXPORT_DATE_KEYS.has(key))
+                    .map((key) => EXPORT_LABELS[key] || key),
                 // UI mengirim param columns berupa key alias (tombol Export BaseBrowse);
                 // terjemahkan ke label agar requestedExportColumns tidak membuang
                 // kolom berlabel berbeda (Sistem→'Sistem Gaji', TglLahir→'Tgl Lahir', dll).
