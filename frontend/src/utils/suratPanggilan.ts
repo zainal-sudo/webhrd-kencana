@@ -50,8 +50,8 @@ const A4_H = 297;
 /** Margin 1" seperti dokumen Word-nya (pgMar 1440 twips). */
 const MARGIN = 25.4;
 const BATAS_BAWAH = A4_H - MARGIN;
-/** Leading paragraf 12 pt — sedikit lebih longgar dari template (6,2 mm). */
-const TINGGI_BARIS = 6.2;
+/** Leading paragraf 12 pt — dilonggarkan menjadi 8 mm (~1,6x spasi Word). */
+const TINGGI_BARIS = 8;
 /** Jarak baris blok tanda tangan — TETAP 5,6 mm (tidak ikut dilonggarkan). */
 const TINGGI_TTD = 5.6;
 /** Kolom TITIK DUA pada baris "Label : nilai" — sejajar antarbaris (mm dari indentasi). */
@@ -143,6 +143,15 @@ export function judulKata(teks: string | null | undefined): string {
     .trim()
     .toLowerCase()
     .replace(/(^|[^\p{L}])(\p{L})/gu, (_c, awal: string, huruf: string) => awal + huruf.toUpperCase());
+}
+
+/** Alamat karyawan dalam Title Case, kecuali singkatan RT/RW tetap huruf besar
+ *  ("JERON RT/RW 004/002 NOGOSARI" → "Jeron RT/RW 004/002 Nogosari"). */
+export function formatAlamat(alamat: string | null | undefined): string {
+  return judulKata(alamat).replace(
+    /(^|[^\p{L}])(r[tw])(?![\p{L}])/giu,
+    (_c, awal: string, kode: string) => awal + kode.toUpperCase(),
+  );
 }
 
 /**
@@ -293,6 +302,8 @@ export async function unduhSuratPanggilan(s: SuratPanggilan): Promise<string> {
 
   doc.setFont("times", "normal");
   doc.setFontSize(12);
+  // Samakan leading internal jsPDF dengan TINGGI_BARIS agar baris terbungkus ikut longgar.
+  const faktorBaris = TINGGI_BARIS / (12 / doc.internal.scaleFactor);
   let y = 68;
 
   /** Paragraf rata kiri-kanan (justify) selebar kolom teks. */
@@ -300,7 +311,7 @@ export async function unduhSuratPanggilan(s: SuratPanggilan): Promise<string> {
     const x = kiri + indent;
     const w = lebar - indent;
     const baris = doc.splitTextToSize(teks, w) as string[];
-    doc.text(baris, x, y, { align: "justify", maxWidth: w });
+    doc.text(baris, x, y, { align: "justify", maxWidth: w, lineHeightFactor: faktorBaris });
     y += baris.length * TINGGI_BARIS;
   };
 
@@ -316,18 +327,16 @@ export async function unduhSuratPanggilan(s: SuratPanggilan): Promise<string> {
     doc.text(":", xKolon, y);
     const baris = doc.splitTextToSize(nilai, kanan - xNilai) as string[];
     if (italic) doc.setFont("times", "italic");
-    doc.text(baris, xNilai, y);
+    doc.text(baris, xNilai, y, { lineHeightFactor: faktorBaris });
     if (italic) doc.setFont("times", "normal");
     y += baris.length * TINGGI_BARIS;
   };
 
   // ── Isi surat (template: paragraf justifikasi + blok berlabel) ──
-  paragraf(
-    `Bersama dengan surat panggilan ${s.tahap === 2 ? "2 (dua)" : "1 (satu)"} ini, ` +
-    "Divisi HR Kencana Print memanggil Anda sebagai karyawan CV. Kencana Print atas nama:",
-  );
+  paragraf(`Bersama dengan surat panggilan ${s.tahap === 2 ? "2 (dua)" : "1 (satu)"} ini,`);
+  paragraf("Divisi HR Kencana Print memanggil Anda sebagai karyawan CV. Kencana Print atas nama:");
   barisLabel("Nama", s.nama || "-");
-  barisLabel("Alamat", s.alamat || "-");
+  barisLabel("Alamat", formatAlamat(s.alamat) || "-");
   y += 4;
 
   paragraf(`Untuk masuk kerja kembali di ${teksTujuan(s)} pada:`);

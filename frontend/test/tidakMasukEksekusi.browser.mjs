@@ -19,7 +19,7 @@ import { api } from '/src/api/axios.ts';
 document.documentElement.dataset.theme = 'light';
 const rows = [
   {Kode_Absensi:'4703',Nik:'0411221197',Nama:'WAWA ANANDA PRATAMA',Bagian:'Produksi',Pabrik:'P04',
-   Alamat:'Jl. Jeron No. 1, Boyolali',Nama_Pabrik:'PABRIK 4 (JERON)',Induk_Pabrik:'P04',Hari:4},
+   Alamat:'JL. JERON RT/RW 004/002, BOYOLALI',Nama_Pabrik:'PABRIK 4 (JERON)',Induk_Pabrik:'P04',Hari:4},
   {Kode_Absensi:'4747',Nik:'0201221120',Nama:'ARI MUNADI',Bagian:'Gudang',Pabrik:'K06',
    Alamat:'Jl. Boyolali No. 2',Nama_Pabrik:'BOYOLALI',Induk_Pabrik:'K06',Hari:3},
   {Kode_Absensi:'5123',Nik:'009251499',Nama:'DIAS PUTRI WAHYUNINGSARI',Bagian:'Store',Pabrik:'SL1',
@@ -178,6 +178,7 @@ await browserAudit('tidak-masuk-eksekusi', fixture, async ({ evaluate, screensho
       keperluan:teks.replace(/\\s+/g,'').includes('kembalibekerja'),
       keperluanLama:!teks.replace(/\\s+/g,'').includes('KembaliBekerja'),
       tujuanP:teks.replace(/\\s+/g,'').includes('cabangPABRIK4'),
+      alamatTerformat:teks.includes('Jl. Jeron RT/RW 004/002, Boyolali'),
       geometri: (()=>{
         // Koordinat tiap teks (Td diikuti Tj) — dipakai uji tata letak.
         const koord=[]; const reT=/(-?[\\d.]+) (-?[\\d.]+) Td[^()]*\\(([^()]*)\\) Tj/g;
@@ -188,6 +189,8 @@ await browserAudit('tidak-masuk-eksekusi', fixture, async ({ evaluate, screensho
         const mfh=koord.find(p=>p.t.indexOf('Muhammad Fahrun')>=0);
         const jud=koord.find(p=>p.t.indexOf('SURAT PANGGILAN')>=0);
         const nom=koord.find(p=>p.t.indexOf('HRD&GA')>=0);
+        const mIni=teks.match(/(-?[\\d.]+) (-?[\\d.]+) Td[^\\n]*\\n\\(Bersama dengan surat panggilan [^\\n]*ini,\\) Tj/);
+        const divHr=koord.find(p=>p.t.indexOf('Divisi HR Kencana Print')>=0);
         // Garis horizontal (m...l): underline judul (atas) & nama ttd (bawah).
         const reL=/(-?[\\d.]+) (-?[\\d.]+) m\\s+(-?[\\d.]+) (-?[\\d.]+) l/; const reLa=new RegExp(reL.source,'g');
         const garisSemua=[]; let g;
@@ -210,9 +213,10 @@ await browserAudit('tidak-masuk-eksekusi', fixture, async ({ evaluate, screensho
           judulX: jud ? r10(mm(jud.x)) : null,
           // Baseline nomor surat — harus tepat di bawah header (jarak sedikit).
           nomorY: nom ? r10(297-mm(nom.y)) : null,
-          // Baseline nama penanda tangan + jarak baris body (Nama → Alamat).
+          // Baseline nama penanda tangan + jarak baris body (Nama → Alamat) + jarak ini→Divisi HR.
           namaY: mfh ? r10(297-mm(mfh.y)) : null,
           jarakBaris: lNama && lAlamat ? r10(Math.abs(mm(lNama.y)-mm(lAlamat.y))) : null,
+          jarakIniDivisi: mIni && divHr ? r10(mm(+mIni[2]) - mm(divHr.y)) : null,
           garisSemua,
           garis };
       })() };
@@ -261,9 +265,12 @@ await browserAudit('tidak-masuk-eksekusi', fixture, async ({ evaluate, screensho
   const pusatNama = Math.round(((garisNama.x1 + garisNama.x2) / 2) * 10) / 10;
   assert.ok(Math.abs(pusatNama - 152.2) <= 2,
     `garis nama rata tengah dengan nama (pusat ${pusatNama} mm)`);
-  /* Jarak baris body dilonggarkan 5,6 → 6,2 mm; blok ttd tetap. */
-  assert.ok(geo.jarakBaris != null && Math.abs(geo.jarakBaris - 6.2) <= 0.25,
-    `jarak baris body 6,2 mm (terukur ${geo.jarakBaris} mm)`);
+  /* Jarak baris body dilonggarkan menjadi 8 mm; baris ini, dan Divisi HR terpisah; blok ttd tetap. */
+  assert.ok(hasil.alamatTerformat, 'alamat diformat Title Case dengan RT/RW tetap huruf besar');
+  assert.ok(geo.jarakBaris != null && Math.abs(geo.jarakBaris - 8) <= 0.25,
+    `jarak baris body 8 mm (terukur ${geo.jarakBaris} mm)`);
+  assert.ok(geo.jarakIniDivisi != null && Math.abs(geo.jarakIniDivisi - 8) <= 0.25,
+    `baris "ini," dan "Divisi HR" terpisah 8 mm (terukur ${geo.jarakIniDivisi} mm)`);
 
   /* ── Alur nomor DATABASE: POST hanya saat Unduh pertama; PDF pakai hasilnya ── */
   assert.equal(await evaluate("window.__nomorDb.post"), 1,

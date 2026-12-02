@@ -28,6 +28,65 @@ test('Judul kata: hanya huruf pertama huruf besar (STORE SALE -> Store Sale)',()
   assert.equal(surat.judulKata(null), '');
 });
 
+test('Format alamat: Title Case dengan RT dan RW tetap huruf besar',()=>{
+  assert.equal(surat.formatAlamat('JERON RT/RW 004/002 JERON NOGOSARI BOYOLALI'),'Jeron RT/RW 004/002 Jeron Nogosari Boyolali');
+  assert.equal(surat.formatAlamat('jl. slamet riyadi rt.01/rw.02, surakarta'),'Jl. Slamet Riyadi RT.01/RW.02, Surakarta');
+  assert.equal(surat.formatAlamat('DUKUH KRAJAN RT04 RW02 KARTASURA'),'Dukuh Krajan RT04 RW02 Kartasura');
+  assert.equal(surat.formatAlamat('PURWOKERTO (rw 03, rt 01)'),'Purwokerto (RW 03, RT 01)');
+  assert.equal(surat.formatAlamat('JL. KARTINI NO. 5, RT 001/RW 002'),'Jl. Kartini No. 5, RT 001/RW 002');
+  assert.equal(surat.formatAlamat(''),'');
+  assert.equal(surat.formatAlamat(null),'');
+});
+
+test('PDF surat panggilan: baris ini/Divisi HR terpisah, line spacing 8 mm, alamat Title Case + RT/RW capslock',async()=>{
+  const { jsPDF } = require('jspdf');
+  const logoBytes=fs.readFileSync(path.join(__dirname,'../public/img/kp.jpg'));
+  const logoData=`data:image/jpeg;base64,${logoBytes.toString('base64')}`;
+  let pdfRaw='';
+  class JsPdfCapture extends jsPDF {
+    constructor(...args){ super(...args); this.save=()=>{ pdfRaw=this.output(); return this; }; }
+  }
+  const sPdf=compile(sumberSurat,{
+    require:name=>name==='jspdf'?{jsPDF:JsPdfCapture}:require(name),
+    window:{location:{href:'http://localhost/',origin:'http://localhost'}},
+    URL,
+    fetch:async()=>({ok:true,blob:async()=>logoBytes}),
+    FileReader:class{ readAsDataURL(){ this.result=logoData; this.onload(); } },
+    Image:class{ set src(_v){ this.naturalWidth=400; this.naturalHeight=120; this.onload(); } },
+  });
+  await sPdf.unduhSuratPanggilan({
+    tahap:2,
+    nomor:'1/HRD&GA/XI/2026',
+    nama:'WAWA ANANDA PRATAMA',
+    alamat:'DUKUH JERON RT/RW 004/002 DESA JERON KECAMATAN NOGOSARI KARTASURA BOYOLALI',
+    indukPabrik:'P04',
+    namaPabrik:'PABRIK 4 (JERON)',
+    tanggalPanggilan:new Date(2026,10,17),
+    tanggalSurat:new Date(2026,10,16),
+    pukul:'07.50 WIB',
+  });
+  const mm=pt=>pt/2.834645669291339;
+  const cariY=pola=>{
+    const m=pdfRaw.match(new RegExp(`(-?[\\d.]+) (-?[\\d.]+) Td[^\\n]*\\n\\(${pola}`));
+    assert.ok(m,`teks ${pola} harus ada di PDF`);
+    return mm(Number(m[2]));
+  };
+  const yIni=cariY('Bersama dengan surat panggilan [^\\n]*ini,\\) Tj');
+  const yDivisi=cariY('Divisi HR Kencana Print');
+  const yNama=cariY('Nama\\) Tj');
+  const yAlamat=cariY('Alamat\\) Tj');
+  assert.ok(Math.abs((yIni-yDivisi)-8)<=0.2,`baris ini, dan Divisi HR harus terpisah 8 mm (terukur ${(yIni-yDivisi).toFixed(2)} mm)`);
+  assert.ok(Math.abs((yNama-yAlamat)-8)<=0.2,`jarak baris Nama-Alamat harus 8 mm (terukur ${(yNama-yAlamat).toFixed(2)} mm)`);
+  // Pastikan leading internal baris terbungkus (TL) ikut 8 mm (≈22.68 pt).
+  const tlKeperluan=pdfRaw.match(/([\d.]+) TL[\s\S]{0,120}\(Memberikan penjelasan/);
+  assert.ok(tlKeperluan && Math.abs(mm(Number(tlKeperluan[1]))-8)<=0.2,
+    `leading baris terbungkus harus 8 mm (terukur ${tlKeperluan ? mm(Number(tlKeperluan[1])).toFixed(2) : null} mm)`);
+  // Alamat diformat Title Case dengan RT/RW tetap capslock dan Kartasura tidak rusak.
+  assert.ok(pdfRaw.includes('Dukuh Jeron RT/RW 004/002 Desa Jeron Kecamatan Nogosari'));
+  assert.ok(pdfRaw.includes('Kartasura Boyolali'));
+  assert.ok(!pdfRaw.includes('DUKUH JERON'));
+});
+
 test('Frasa tujuan: SEMUA versi memuat "cabang" + nama pabrik HURUF BESAR',()=>{
   const pabrik1={indukPabrik:'P01',namaPabrik:'PABRIK 1'};
   // Induk berkode P -> "CV. Kencana Print cabang <NAMA PABRIK>".
