@@ -341,7 +341,7 @@ function rekomendasi(r: { Adaform_Count: number; Tanpaform_Count: number; Alpha_
   const rekom: string[] = [];
   const alasan: string[] = [];
   const a = r.Adaform_Count, t = r.Tanpaform_Count, al = r.Alpha_Count;
-  if (a > 4) { rekom.push("Pembinaan (Punishment Terakhir)"); alasan.push(`Terlambat dengan form ${a}x (>4x)`); }
+  if (a >= 4) { rekom.push("Pembinaan (Punishment Terakhir)"); alasan.push(`Terlambat dengan form ${a}x (≥4x)`); }
   if (a > 5) { rekom.push("Pembinaan/SP1 (Punishment Terakhir)"); alasan.push(`Terlambat dengan form ${a}x (>5x)`); }
   if (a > 7) { rekom.push("SP1/SP2 (Sesuai Punishment)"); alasan.push(`Terlambat dengan form ${a}x (>7x)`); }
   if (al >= 1 && al <= 2) { rekom.push("Pembinaan"); alasan.push(`Alpha ${al}x (1-2x)`); }
