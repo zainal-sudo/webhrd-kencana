@@ -115,13 +115,14 @@ export const getPenilaianList = async (req, res, next) => {
                         h.pb_nomor AS Nomor, h.pb_tanggal AS Tanggal,
                         h.pb_tahun AS Tahun, h.pb_periode AS Periode, h.pb_periode2 AS Periode2,
                         d.pbd_nik AS Nik, k.kar_nama AS Nama,
-                        d.pbd_jab_kode AS Jabatan,
-                        COALESCE(NULLIF(d.pbd_bagian, ''), k.kar_bagian, '') AS Bagian,
+                        COALESCE(NULLIF(j.jab_nama, ''), NULLIF(k.kar_jab_kode, ''), NULLIF(d.pbd_jab_kode, ''), '') AS Jabatan,
+                        COALESCE(NULLIF(k.kar_bagian, ''), NULLIF(d.pbd_bagian, ''), '') AS Bagian,
                         d.pbd_nilai AS Nilai, d.pbd_kriteria AS Kriteria, d.pbd_keterangan AS Keterangan
                  FROM tpenilaian3bulan h
                  INNER JOIN tpenilaian3bulan_dtl d ON d.pbd_pb_nomor = h.pb_nomor
                  LEFT JOIN tpabrik p ON p.pab_kode = h.pb_pab_kode
                  LEFT JOIN tkaryawan k ON k.kar_Nik = d.pbd_nik
+                 LEFT JOIN tjabatan j ON j.jab_kode = k.kar_jab_kode
                  ${where}
                  ORDER BY h.pb_pab_kode ASC, h.pb_tanggal ASC, h.pb_nomor ASC, d.pbd_nik ASC
                  LIMIT 100000`,
@@ -150,11 +151,14 @@ export const getPenilaianDetail = async (req, res, next) => {
         if (nomor) {
             const [rows] = await pool.query(
                 `SELECT d.pbd_pb_nomor AS \`Nomor\`, d.pbd_nik AS \`Nik\`, k.kar_nama AS \`Nama\`,
-                        dep.dep_nama AS \`Departemen\`, d.pbd_jab_kode AS \`Jabatan\`,
-                        k.kar_bagian AS \`Bagian\`, d.pbd_nilai AS \`Nilai\`,
+                        dep.dep_nama AS \`Departemen\`,
+                        COALESCE(NULLIF(j.jab_nama, ''), NULLIF(k.kar_jab_kode, ''), NULLIF(d.pbd_jab_kode, ''), '') AS \`Jabatan\`,
+                        COALESCE(NULLIF(k.kar_bagian, ''), NULLIF(d.pbd_bagian, ''), '') AS \`Bagian\`,
+                        d.pbd_nilai AS \`Nilai\`,
                         d.pbd_kriteria AS \`Kriteria\`, d.pbd_keterangan AS \`Keterangan\`
                  FROM tpenilaian3bulan_dtl d
                  LEFT JOIN tkaryawan k ON k.kar_Nik = d.pbd_nik
+                 LEFT JOIN tjabatan j ON j.jab_kode = k.kar_jab_kode
                  LEFT JOIN tdepartemen dep ON dep.dep_kode = k.kar_dep_kode
                  WHERE d.pbd_pb_nomor = ? ORDER BY k.kar_bagian, d.pbd_nik`,
                 [nomor]
@@ -174,12 +178,15 @@ export const getPenilaianDetail = async (req, res, next) => {
         )
         const [rows] = await pool.query(
             `SELECT d.pbd_pb_nomor AS \`Nomor\`, d.pbd_nik AS \`Nik\`, k.kar_nama AS \`Nama\`,
-                    dep.dep_nama AS \`Departemen\`, d.pbd_jab_kode AS \`Jabatan\`,
-                    k.kar_bagian AS \`Bagian\`, d.pbd_nilai AS \`Nilai\`,
+                    dep.dep_nama AS \`Departemen\`,
+                    COALESCE(NULLIF(j.jab_nama, ''), NULLIF(k.kar_jab_kode, ''), NULLIF(d.pbd_jab_kode, ''), '') AS \`Jabatan\`,
+                    COALESCE(NULLIF(k.kar_bagian, ''), NULLIF(d.pbd_bagian, ''), '') AS \`Bagian\`,
+                    d.pbd_nilai AS \`Nilai\`,
                     d.pbd_kriteria AS \`Kriteria\`, d.pbd_keterangan AS \`Keterangan\`
              FROM tpenilaian3bulan_dtl d
              INNER JOIN tpenilaian3bulan h ON h.pb_nomor = d.pbd_pb_nomor
              LEFT JOIN tkaryawan k ON k.kar_Nik = d.pbd_nik
+             LEFT JOIN tjabatan j ON j.jab_kode = k.kar_jab_kode
              LEFT JOIN tdepartemen dep ON dep.dep_kode = k.kar_dep_kode
              WHERE h.pb_tanggal BETWEEN ? AND ? ORDER BY d.pbd_pb_nomor LIMIT ? OFFSET ?`,
             [start, end, perPage, (page - 1) * perPage]
@@ -218,11 +225,14 @@ export const getPenilaian = async (req, res, next) => {
         if (hrows.length === 0) return error(res, 'Nomor tidak ditemukan', 404)
         const h = hrows[0]
         const [drows] = await pool.query(
-            `SELECT d.pbd_nik AS nik, k.kar_nama AS nama, d.pbd_jab_kode AS jabatan,
-                    dep.dep_nama AS departemen, k.kar_bagian AS bagian,
+            `SELECT d.pbd_nik AS nik, k.kar_nama AS nama,
+                    COALESCE(NULLIF(j.jab_nama, ''), NULLIF(k.kar_jab_kode, ''), NULLIF(d.pbd_jab_kode, ''), '') AS jabatan,
+                    dep.dep_nama AS departemen,
+                    COALESCE(NULLIF(k.kar_bagian, ''), NULLIF(d.pbd_bagian, ''), '') AS bagian,
                     d.pbd_nilai AS nilai, d.pbd_kriteria AS kriteria, d.pbd_keterangan AS keterangan
              FROM tpenilaian3bulan_dtl d
              LEFT JOIN tkaryawan k ON k.kar_Nik = d.pbd_nik
+             LEFT JOIN tjabatan j ON j.jab_kode = k.kar_jab_kode
              LEFT JOIN tdepartemen dep ON dep.dep_kode = k.kar_dep_kode
              WHERE d.pbd_pb_nomor = ? ORDER BY k.kar_bagian, d.pbd_nik`,
             [nomor]
