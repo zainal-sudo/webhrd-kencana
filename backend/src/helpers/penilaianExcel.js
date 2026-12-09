@@ -2,6 +2,7 @@ import ExcelJS from 'exceljs'
 import { formatTanggal } from './tanggal.js'
 
 const ID_HEADERS = ['NIK', 'Nama', 'Jabatan', 'Bagian']
+const QUARTERS = ['Penilaian Q1', 'Penilaian Q2', 'Penilaian Q3', 'Penilaian Q4']
 const EVAL_HEADERS = ['Nomor', 'Tanggal', 'Tahun', 'Periode Bl', 'Periode s/d', 'Nilai', 'Kriteria', 'Keterangan']
 
 const HEADER_FONT = { bold: true, color: { argb: 'FFFFFFFF' } }
@@ -31,14 +32,19 @@ function toNum(v) {
     return Number.isFinite(n) ? n : ''
 }
 
+function quarterIndex(periode) {
+    const p = toNum(periode)
+    if (typeof p !== 'number' || p < 1 || p > 12) return -1
+    return Math.floor((p - 1) / 3)
+}
+
 function populateSheet(ws, employees) {
-    const maxEval = Math.max(1, ...employees.map((e) => e.items.length))
-    const totalCols = ID_HEADERS.length + maxEval * EVAL_HEADERS.length
+    const totalCols = ID_HEADERS.length + QUARTERS.length * EVAL_HEADERS.length
 
     const row1 = [...ID_HEADERS]
     const row2 = ID_HEADERS.map(() => '')
-    for (let i = 0; i < maxEval; i++) {
-        row1.push(`Penilaian ${i + 1}`, ...Array(EVAL_HEADERS.length - 1).fill(''))
+    for (const label of QUARTERS) {
+        row1.push(label, ...Array(EVAL_HEADERS.length - 1).fill(''))
         row2.push(...EVAL_HEADERS)
     }
 
@@ -48,7 +54,7 @@ function populateSheet(ws, employees) {
     for (let c = 1; c <= ID_HEADERS.length; c++) {
         ws.mergeCells(1, c, 2, c)
     }
-    for (let i = 0; i < maxEval; i++) {
+    for (let i = 0; i < QUARTERS.length; i++) {
         const startCol = ID_HEADERS.length + 1 + i * EVAL_HEADERS.length
         ws.mergeCells(1, startCol, 1, startCol + EVAL_HEADERS.length - 1)
     }
@@ -72,7 +78,7 @@ function populateSheet(ws, employees) {
 
     const widths = Array(totalCols).fill(8)
     for (let c = 0; c < ID_HEADERS.length; c++) widths[c] = ID_HEADERS[c].length
-    for (let i = 0; i < maxEval; i++) {
+    for (let i = 0; i < QUARTERS.length; i++) {
         for (let j = 0; j < EVAL_HEADERS.length; j++) {
             widths[ID_HEADERS.length + i * EVAL_HEADERS.length + j] = EVAL_HEADERS[j].length
         }
@@ -80,8 +86,8 @@ function populateSheet(ws, employees) {
 
     for (const emp of employees) {
         const values = [emp.nik, emp.nama, emp.jabatan, emp.bagian]
-        for (let i = 0; i < maxEval; i++) {
-            const it = emp.items[i]
+        for (let i = 0; i < QUARTERS.length; i++) {
+            const it = emp.quarters[i]
             if (!it) {
                 values.push('', '', '', '', '', '', '', '')
             } else {
@@ -110,7 +116,7 @@ function populateSheet(ws, employees) {
     ws.views = [{ state: 'frozen', xSplit: 2, ySplit: 2 }]
 }
 
-/** Bangun workbook penilaian 3 bulanan: 1 sheet per pabrik, 1 baris per karyawan (rapat kiri). */
+/** Bangun workbook penilaian 3 bulanan: 1 sheet per pabrik, 1 baris per karyawan, 4 blok kuartal (Q1–Q4). */
 export function buildPenilaianWorkbook(rows) {
     const wb = new ExcelJS.Workbook()
     wb.creator = 'Web HRD Kencana'
@@ -132,7 +138,7 @@ export function buildPenilaianWorkbook(rows) {
                 nama: String(r.Nama || '').trim(),
                 jabatan: String(r.Jabatan || '').trim(),
                 bagian: String(r.Bagian || '').trim(),
-                items: [],
+                quarters: [null, null, null, null],
             }
             pab.employees.set(nik, emp)
         } else {
@@ -140,16 +146,19 @@ export function buildPenilaianWorkbook(rows) {
             if (r.Jabatan) emp.jabatan = String(r.Jabatan).trim()
             if (r.Bagian) emp.bagian = String(r.Bagian).trim()
         }
-        emp.items.push({
-            nomor: String(r.Nomor || ''),
-            tanggal: formatTanggal(r.Tanggal),
-            tahun: toNum(r.Tahun),
-            periode: toNum(r.Periode),
-            periode2: toNum(r.Periode2),
-            nilai: toNum(r.Nilai),
-            kriteria: String(r.Kriteria || ''),
-            keterangan: String(r.Keterangan || ''),
-        })
+        const qIdx = quarterIndex(r.Periode)
+        if (qIdx >= 0) {
+            emp.quarters[qIdx] = {
+                nomor: String(r.Nomor || ''),
+                tanggal: formatTanggal(r.Tanggal),
+                tahun: toNum(r.Tahun),
+                periode: toNum(r.Periode),
+                periode2: toNum(r.Periode2),
+                nilai: toNum(r.Nilai),
+                kriteria: String(r.Kriteria || ''),
+                keterangan: String(r.Keterangan || ''),
+            }
+        }
     }
 
     const usedNames = new Set()
