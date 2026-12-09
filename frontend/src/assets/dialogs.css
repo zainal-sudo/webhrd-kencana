@@ -33,6 +33,15 @@
   min-width: 0;
 }
 .v-dialog > .v-overlay__content { max-width: calc(100% - 32px); }
+/* Programmatic dialog focus targets the square overlay wrapper; keep focus rings on controls inside. */
+.v-dialog > .v-overlay__content:focus,
+.v-dialog > .v-overlay__content:focus-visible,
+.v-dialog > .v-overlay__content > .v-card:focus,
+.v-dialog > .v-overlay__content > .v-card:focus-visible,
+.loan-overlay > .loan-dialog:focus,
+.loan-overlay > .loan-dialog:focus-visible {
+  outline: none;
+}
 .v-dialog .v-card > :is(.v-card-title, .v-card-item) {
   padding: var(--dialog-padding) var(--dialog-padding) 16px !important;
   background: transparent !important;

@@ -137,17 +137,28 @@ const perPage = ref(props.perPage);
 const total = ref(0);
 const lastPage = ref(1);
 const tableWrap = ref<HTMLElement | null>(null);
+const tableWrapWidth = ref(0);
 const scrollRegion = ref<HTMLElement | null>(null);
 const toolbar = ref<HTMLElement | null>(null);
 const toolbarHeight = ref(0);
 let toolbarObserver: ResizeObserver | undefined;
+let wrapObserver: ResizeObserver | undefined;
 onMounted(() => {
-  if (!props.scrollableHeader || !toolbar.value) return;
-  const measure = () => { toolbarHeight.value = toolbar.value?.offsetHeight ?? 0; };
-  measure();
-  if (typeof ResizeObserver !== 'undefined') {
-    toolbarObserver = new ResizeObserver(measure);
-    toolbarObserver.observe(toolbar.value);
+  if (props.scrollableHeader && toolbar.value) {
+    const measure = () => { toolbarHeight.value = toolbar.value?.offsetHeight ?? 0; };
+    measure();
+    if (typeof ResizeObserver !== 'undefined') {
+      toolbarObserver = new ResizeObserver(measure);
+      toolbarObserver.observe(toolbar.value);
+    }
+  }
+  if (props.expandable && tableWrap.value) {
+    const measureWrap = () => { tableWrapWidth.value = tableWrap.value?.clientWidth ?? 0; };
+    measureWrap();
+    if (typeof ResizeObserver !== 'undefined') {
+      wrapObserver = new ResizeObserver(measureWrap);
+      wrapObserver.observe(tableWrap.value);
+    }
   }
 });
 const pageInput = ref(1);
@@ -329,21 +340,27 @@ const expandedKeys = ref(new Set<string | number>());
 const columnCount = computed(() => cols.value.length + 1 + (props.showActions ? 1 : 0) + (props.expandable ? 1 : 0));
 
 let loadRequest = 0;
-async function fetchData() {
+async function fetchData(keepExpanded = false) {
   if (timeoutId.value !== undefined) {
     window.clearTimeout(timeoutId.value);
     timeoutId.value = undefined;
   }
-  expandedKeys.value = new Set();
+  const silent = keepExpanded && rows.value.length > 0;
+  if (!keepExpanded) expandedKeys.value = new Set();
   const request = ++loadRequest;
-  loading.value = true;
+  if (!silent) loading.value = true;
   emit("load-start");
   try {
     const { data } = await api.get(props.endpoint, { params: buildParams(true) });
     if (request !== loadRequest) return;
     rows.value = data.data || [];
+    if (keepExpanded && expandedKeys.value.size > 0) {
+      const ada = new Set(rows.value.map((r) => r[props.primaryKey]));
+      const next = new Set([...expandedKeys.value].filter((k) => ada.has(k)));
+      if (next.size !== expandedKeys.value.size) expandedKeys.value = next;
+    }
     emit("loaded", data.pagination);
-    // Foto yang sebelumnya gagal dimuat dicoba ulang â€” berkasnya bisa saja
+    // Foto yang sebelumnya gagal dimuat dicoba ulang — berkasnya bisa saja
     // baru saja diunggah/diperbaiki di server bukti.
     for (const k of Object.keys(brokenFotos)) delete brokenFotos[k];
     const p = data.pagination;
@@ -359,7 +376,7 @@ async function fetchData() {
     emit("load-error");
     toast.error(getErrorMessage(e));
   } finally {
-    if (request === loadRequest) loading.value = false;
+    if (request === loadRequest && !silent) loading.value = false;
   }
 }
 
@@ -409,12 +426,14 @@ const renderRowKeys = computed(() => {
 
 onUnmounted(() => {
   toolbarObserver?.disconnect();
+  wrapObserver?.disconnect();
   ++loadRequest;
   if (timeoutId.value !== undefined) window.clearTimeout(timeoutId.value);
 });
 
-function refresh() {
-  fetchData();
+function refresh(opts?: { keepExpanded?: boolean; resetPage?: boolean }) {
+  if (opts?.resetPage) page.value = 1;
+  fetchData(Boolean(opts?.keepExpanded));
 }
 
 /** Parameter query bersama: pencarian, periode, sort & filter kolom. */
@@ -724,7 +743,7 @@ onActivated(() => {
           <span class="filter-dot"></span>
         </button>
 
-        <button class="tool-btn ghost" title="Muat ulang" @click="refresh">
+        <button class="tool-btn ghost" title="Muat ulang" @click="refresh()">
           <MsIcon name="refresh" :size="15" />
         </button>
 
@@ -754,7 +773,11 @@ onActivated(() => {
     </div>
 
     <!-- Table -->
-    <div ref="tableWrap" class="table-wrap">
+    <div
+      ref="tableWrap"
+      class="table-wrap"
+      :style="tableWrapWidth ? { '--browse-viewport-w': `${tableWrapWidth}px` } : undefined"
+    >
       <table class="browse-table" :style="{ minWidth: tableMinWidth }">
         <colgroup v-if="compact">
           <col v-if="expandable" style="width: 36px; min-width: 36px; max-width: 36px" />
@@ -1167,7 +1190,7 @@ onActivated(() => {
 .expand-btn:hover { background: var(--ds-surface-inset); }
 .expand-btn:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 2px; }
 .browse-table .expanded-row > td { padding: 10px 12px 10px 48px; background: var(--ds-surface); }
-.expanded-content { max-width: 560px; }
+.expanded-content { max-width: min(920px, calc(100vw - 140px)); position: sticky; left: 12px; white-space: normal; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
 .browse-table th {
   background: var(--ds-primary-dark, #243656);

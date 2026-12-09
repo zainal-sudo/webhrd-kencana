@@ -3,6 +3,7 @@ import { success, error, paginated } from '../../helpers/response.js'
 import { buildOrderBy, applyAllColumnFilters } from '../../helpers/browse.js'
 import { sendExcel } from '../../helpers/excel.js'
 import { formatTanggal } from '../../helpers/tanggal.js'
+import { denganKunciNomor, nomorDokumenBerikut } from '../../helpers/nomor.js'
 
 /**
  * Modul Laporan kehadiran â€” cerminan unit Delphi:
@@ -150,37 +151,33 @@ async function ijinOtomatis(req, res, next, mode) {
 
         const keterangan = mode === 'alpha' ? 2 : 3
         const alasan = mode === 'alpha' ? 'Otomatis' : 'Jadwal Libur Otomatis'
-        const pad4 = (n) => String(10000 + n).slice(-4)
-        const prefixOf = (tgl) => `IJN.${String(tgl).slice(0, 7).replace('-', '')}.`
 
-        await conn.beginTransaction()
-        const seqPerBulan = new Map()
-        for (const prefix of new Set(rows.map((r) => prefixOf(String(r.tanggal))))) {
-            const [m] = await conn.query('SELECT MAX(RIGHT(ij_nomor, 4)) AS m FROM tijin WHERE ij_nomor LIKE ?', [
-                `${prefix}%`,
-            ])
-            seqPerBulan.set(prefix, m[0]?.m ? parseInt(m[0].m, 10) : 0)
-        }
         let jumlah = 0
-        for (const r of rows) {
-            const tgl = String(r.tanggal).slice(0, 10)
-            // Lewati bila barisnya sudah berijin (dibuat user lain bersamaan).
-            const [ada] = await conn.query('SELECT 1 FROM tijin WHERE ij_tanggal = ? AND ij_nik = ? LIMIT 1', [
-                tgl,
-                r.nik,
-            ])
-            if (ada.length > 0) continue
-            const prefix = prefixOf(tgl)
-            const seq = seqPerBulan.get(prefix) + 1
-            seqPerBulan.set(prefix, seq)
-            await conn.query(
-                `INSERT INTO tijin (ij_nomor, ij_ji_id, ij_tanggal, ij_nik, ij_keterangan, ij_alasan)
-                 VALUES (?, 3, ?, ?, ?, ?)`,
-                [`${prefix}${pad4(seq)}`, tgl, r.nik, keterangan, alasan]
-            )
-            jumlah += 1
-        }
-        await conn.commit()
+        await denganKunciNomor(conn, 'IJN.', async () => {
+            await conn.beginTransaction()
+            try {
+                for (const r of rows) {
+                    const tgl = String(r.tanggal).slice(0, 10)
+                    // Lewati bila barisnya sudah berijin (dibuat user lain bersamaan).
+                    const [ada] = await conn.query('SELECT 1 FROM tijin WHERE ij_tanggal = ? AND ij_nik = ? LIMIT 1', [
+                        tgl,
+                        r.nik,
+                    ])
+                    if (ada.length > 0) continue
+                    const nomor = await nomorDokumenBerikut(conn, 'IJN.', tgl)
+                    await conn.query(
+                        `INSERT INTO tijin (ij_nomor, ij_ji_id, ij_tanggal, ij_nik, ij_keterangan, ij_alasan)
+                         VALUES (?, 3, ?, ?, ?, ?)`,
+                        [nomor, tgl, r.nik, keterangan, alasan]
+                    )
+                    jumlah += 1
+                }
+                await conn.commit()
+            } catch (txErr) {
+                await conn.rollback().catch(() => {})
+                throw txErr
+            }
+        })
         success(
             res,
             { jumlah },

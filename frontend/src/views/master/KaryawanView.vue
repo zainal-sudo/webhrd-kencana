@@ -2,11 +2,16 @@
 import { computed, defineAsyncComponent, onUnmounted, ref, watch } from "vue";
 import { useToast } from "vue-toastification";
 import BaseBrowse from "@/components/BaseBrowse.vue";
+import MsIcon from "@/components/MsIcon.vue";
+import { api, getErrorMessage } from "@/api/axios";
+import { useAuthStore } from "@/stores/authStore";
 import { useKaryawanBrowseStore } from "@/stores/karyawanBrowseStore";
 import type { BrowseColumn } from "@/types";
 import { filterKey } from "@/utils/columnFilter";
 
 const toast = useToast();
+const auth = useAuthStore();
+const canResetMobile = computed(() => auth.can("frmResetPwdMobile", "edit"));
 const endpoint = "/master/karyawan";
 const formPath = "/master/karyawan/form";
 const browseStore = useKaryawanBrowseStore();
@@ -99,6 +104,39 @@ const BarcodeDialog = defineAsyncComponent({
 function showBarcode(row: Record<string, any>) {
   barcodeTarget.value = { nik: typeof row.Nik === "string" ? row.Nik : "", nama: String(row.Nama ?? "") };
 }
+
+const resetTarget = ref<{ nik: string; nama: string; adaTglLahir: boolean } | null>(null);
+const mereset = ref(false);
+
+function bukaResetMobile(row: Record<string, any>) {
+  if (!canResetMobile.value || mereset.value || row.Status !== "Aktif") return;
+  resetTarget.value = {
+    nik: String(row.Nik ?? ""),
+    nama: String(row.Nama ?? ""),
+    adaTglLahir: Boolean(row.TglLahir),
+  };
+}
+
+function tutupResetMobile() {
+  if (mereset.value) return;
+  resetTarget.value = null;
+}
+
+async function konfirmasiResetMobile() {
+  if (!canResetMobile.value || mereset.value || !resetTarget.value) return;
+  mereset.value = true;
+  try {
+    const { data } = await api.post(
+      `/master/karyawan/${encodeURIComponent(resetTarget.value.nik)}/reset-password-mobile`,
+    );
+    toast.success(data?.message || `Password mobile ${resetTarget.value.nama} berhasil direset.`);
+    resetTarget.value = null;
+  } catch (e) {
+    toast.error(getErrorMessage(e, "Gagal mereset password mobile"));
+  } finally {
+    mereset.value = false;
+  }
+}
 </script>
 
 <template>
@@ -130,16 +168,53 @@ function showBarcode(row: Record<string, any>) {
     <template #row-actions="{ row }">
       <div class="row-actions">
         <button type="button" class="lnk" title="Cetak Barcode" aria-label="Cetak barcode karyawan" @click.stop="showBarcode(row)">Cetak Barcode</button>
+        <button
+          v-if="canResetMobile"
+          type="button"
+          class="lnk lnk-icon"
+          :disabled="row.Status !== 'Aktif' || mereset"
+          :title="row.Status === 'Aktif' ? 'Reset Password Mobile' : 'Karyawan non aktif'"
+          :aria-label="`Reset password mobile ${row.Nama}`"
+          @click.stop="bukaResetMobile(row)"
+        >
+          <MsIcon name="key" :size="14" />
+        </button>
       </div>
     </template>
   </BaseBrowse>
 
   <BarcodeDialog v-if="barcodeTarget" :employee="barcodeTarget" @close="barcodeTarget = null" />
+
+  <v-dialog :model-value="!!resetTarget" max-width="440" @update:model-value="(v) => !v && tutupResetMobile()">
+    <v-card class="dlg">
+      <v-card-title class="dlg-head">
+        <span>Reset Password Mobile</span>
+        <v-btn icon="close" size="small" variant="text" :disabled="mereset" @click="tutupResetMobile" />
+      </v-card-title>
+      <v-card-text class="dlg-body">
+        <p class="note">
+          Reset password login aplikasi mobile untuk
+          <strong>{{ resetTarget?.nama }}</strong> (<code>{{ resetTarget?.nik }}</code>)?
+        </p>
+        <p class="note">
+          Password akan dikembalikan ke
+          <strong>{{ resetTarget?.adaTglLahir ? "tahun lahir karyawan" : 'default "123456" (tanggal lahir kosong)' }}</strong>
+          dan akun mobile akan dipastikan aktif.
+        </p>
+      </v-card-text>
+      <v-card-actions class="dlg-foot">
+        <v-btn variant="text" :disabled="mereset" @click="tutupResetMobile">Batal</v-btn>
+        <v-btn color="primary" variant="flat" :loading="mereset" :disabled="mereset" @click="konfirmasiResetMobile">
+          Reset Password
+        </v-btn>
+      </v-card-actions>
+    </v-card>
+  </v-dialog>
 </template>
 
 <style scoped>
 .karyawan-browse :deep(.browse-table th), .karyawan-browse :deep(.th-label) { text-transform: none; }
-.karyawan-browse :deep(.action-col) { width: 180px; min-width: 180px; }
+.karyawan-browse :deep(.action-col) { width: 224px; min-width: 224px; }
 .karyawan-browse :deep(td.action-col) { padding-left: 4px; padding-right: 4px; }
 .karyawan-browse :deep(.row-actions) {
   align-items: center;
@@ -185,5 +260,37 @@ function showBarcode(row: Record<string, any>) {
 }
 .lnk:hover {
   background: rgba(59, 89, 152, 0.14);
+}
+.lnk:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  background: transparent;
+}
+.lnk-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 8px;
+}
+.dlg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 15px;
+  font-weight: 700;
+}
+.dlg-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.dlg-foot {
+  justify-content: flex-end;
+  padding: 8px 16px 14px;
 }
 </style>

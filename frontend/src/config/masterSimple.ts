@@ -63,7 +63,7 @@ export const MASTER_DEFS: Record<string, MasterDef> = {
       { key: "IP", label: "IP", width: "130px" },
     ],
     fields: [
-      { key: "pab_kode", label: "Kode Pabrik", required: true, isKey: true, placeholder: "otomatis bila kosong" },
+      { key: "pab_kode", label: "Kode Pabrik", isKey: true, placeholder: "otomatis bila kosong" },
       { key: "pab_nama", label: "Nama Pabrik", required: true, span: 2 },
       { key: "pab_pabrik", label: "Kode Pabrik Induk", placeholder: "Kosongkan bila ini induk" },
       { key: "pab_status", label: "Aktif (1/0)", type: "number" },

@@ -61,6 +61,7 @@ export const MENU_MAP: Record<string, MenuDef & { grup: keyof typeof GRUP }> = {
   frmLapSaldo: { grup: "koperasi", path: "/transaksi/pinjaman/rekap-hutang", label: "Rekap Hutang", icon: "summarize", ready: true },
   frmIjin: { grup: "transaksi", path: "/transaksi/ijin", label: "Ijin", icon: "event_available", ready: true },
   frmIjin2: { grup: "transaksi", path: "/transaksi/ijin-v2/form", label: "Ijin Kolektif (V2)", icon: "group_add", ready: false },
+  frmApprovalHrd: { grup: "transaksi", path: "/transaksi/approval-hrd", label: "Approval Final HRD", icon: "verified_user", ready: true },
   frmKeluar: { grup: "transaksi", path: "/transaksi/keluar", label: "Karyawan Keluar", icon: "logout", ready: true },
   frmLembur: { grup: "transaksi", path: "/transaksi/lembur", label: "Lembur / SPL", icon: "overtime", ready: true },
   frmLembur2: { grup: "transaksi", path: "/transaksi/lembur-v2/form", label: "Lembur Per NIK (V2)", icon: "person_add", ready: false },

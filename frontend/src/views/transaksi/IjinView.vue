@@ -46,6 +46,7 @@ function bukaKolektif() {
   });
   router.push(path);
 }
+
 </script>
 
 <template>

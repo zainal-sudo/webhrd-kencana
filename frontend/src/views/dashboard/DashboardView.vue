@@ -807,7 +807,7 @@ HR Departemen`;
 
 /* ════════════════════ SISANYA (peringatan) ════════════════════ */
 
-const sibuk = computed(() => analisisLoading.value || peringatanLoading.value);
+const sibuk = computed(() => analisisLoading.value || peringatanLoading.value || ringkasanHrdLoading.value);
 
 const greeting = computed(() => {
   const h = new Date().getHours();
@@ -948,9 +948,25 @@ const panels: Panel[] = [
   },
 ];
 
+interface RingkasanHrdData {
+  ijin: number;
+  lembur: number;
+  total: number;
+  tanpa_atasan_ijin?: number;
+  tanpa_atasan_lembur?: number;
+  tanpa_atasan?: number;
+}
+
 const peringatan = ref<Peringatan | null>(null);
 const peringatanLoading = ref(false);
+const ringkasanHrd = ref<RingkasanHrdData | null>(null);
+const ringkasanHrdLoading = ref(false);
 const expanded = ref<Record<string, boolean>>({});
+
+function onRingkasanHrdUpdate(e: Event) {
+  const d = (e as CustomEvent<RingkasanHrdData>).detail;
+  if (d) ringkasanHrd.value = d;
+}
 
 /* ── Autofit baris: ukur tinggi area tabel, tampilkan HANYA baris yang muat utuh ──
  * Kalau ruangnya pas 4 baris (bukan 5), yang tampil 4 — tidak ada baris terpotong. */
@@ -1048,6 +1064,7 @@ function dataAbsensiTua(p: Panel): boolean {
 function bolehBuka(route: string): boolean {
   return permissionStore.allowedRoutes.includes(route);
 }
+const bolehApprovalHrd = computed(() => bolehBuka("/transaksi/approval-hrd"));
 function bukaRoute(route: string, label: string) {
   tabsStore.stageTab({ title: label, path: route, icon: "", closable: true });
   router.push(route);
@@ -1129,6 +1146,20 @@ async function muatPeringatanUntuk() {
   }
 }
 
+async function muatRingkasanHrd() {
+  if (!bolehApprovalHrd.value) return;
+  if (ringkasanHrdLoading.value) return;
+  ringkasanHrdLoading.value = true;
+  try {
+    ringkasanHrd.value = await safeGet<RingkasanHrdData>("/transaksi/approval-hrd/ringkasan");
+  } catch (e) {
+    // Jangan ganggu dashboard utama; card ringkasan boleh gagal diam-diam.
+    ringkasanHrd.value = null;
+  } finally {
+    ringkasanHrdLoading.value = false;
+  }
+}
+
 /* ── Prefetch + reveal-on-click ───────────────────────────────────────────
  *  Saat dashboard dibuka: data analisis LANGSUNG diambil di latar belakang
  *  (prefetch, tanpa mengganggu tampilan), tapi BAGIAN analisis belum tampil.
@@ -1136,6 +1167,10 @@ async function muatPeringatanUntuk() {
  *  muncul instan; jika filter diubah/klik dahulu, tampil spinner sampai data
  *  masuk. Terapkan juga tetap memaksa muat ulang jika datanya belum pas. */
 async function load(refresh = false) {
+  // Ringkasan HRD: terpisah dari analisis/peringatan HRD-only.
+  if (refresh) ringkasanHrd.value = null;
+  void muatRingkasanHrd();
+
   /* User selain HRD/SUPER: dashboard hanya sapaan — jangan fetch analisis/peringatan
      (server memang akan menjawab 403). */
   if (!bolehAnalisis.value) return;
@@ -1185,12 +1220,14 @@ onMounted(() => {
   document.addEventListener("keydown", tutupDropdown);
   window.addEventListener("resize", hitungBaris);
   window.addEventListener("scroll", tutupDropdown, true);
+  window.addEventListener("hrd:ringkasan", onRingkasanHrdUpdate);
 });
 onUnmounted(() => {
   document.removeEventListener("click", tutupDropdown);
   document.removeEventListener("keydown", tutupDropdown);
   window.removeEventListener("resize", hitungBaris);
   window.removeEventListener("scroll", tutupDropdown, true);
+  window.removeEventListener("hrd:ringkasan", onRingkasanHrdUpdate);
 });
 let firstActivation = true;
 onActivated(() => {
@@ -1226,15 +1263,66 @@ onActivated(() => {
           <MsIcon name="calendar_month" :size="13" />
           <span>{{ todayLabel }}</span>
         </div>
-        <!-- Muat ulang hanya untuk HRD/SUPER (yang punya data analisis/peringatan untuk di-refresh). -->
-        <div v-if="bolehAnalisis" class="info-pill clickable" :class="{ busy: sibuk }" @click="load()" title="Muat ulang">
+        <!-- Muat ulang untuk user yang punya data dashboard. -->
+        <div v-if="bolehAnalisis || bolehApprovalHrd" class="info-pill clickable" :class="{ busy: sibuk }" @click="load(true)" title="Muat ulang">
           <MsIcon :name="sibuk ? 'progress_activity' : 'refresh'" :size="13" />
           <span>Muat ulang</span>
         </div>
       </div>
     </div>
 
-    <!-- ══════════════ PERINGATAN — status global, tidak mengikuti filter/tabs (HRD & SUPER saja) ══════════════ -->
+
+    <div v-if="bolehApprovalHrd" class="hrd-compact-row">
+      <button
+        type="button"
+        class="hrd-compact-card"
+        @click="bukaRoute('/transaksi/approval-hrd', 'Approval Final HRD')"
+      >
+        <div
+          class="hrd-compact-icon"
+          :class="((ringkasanHrd?.total || 0) + (ringkasanHrd?.tanpa_atasan || 0)) > 0 ? 'is-warn' : 'is-ok'"
+        >
+          <MsIcon name="fact_check" :size="18" />
+        </div>
+        <div class="hrd-compact-body">
+          <div class="hrd-compact-top">
+            <span class="hrd-compact-title">Approval Final HRD</span>
+            <span
+              class="hrd-pill"
+              :class="(ringkasanHrd?.total || 0) > 0 ? 'is-hrd' : 'is-ok'"
+            >
+              <template v-if="ringkasanHrdLoading && !ringkasanHrd">…</template>
+              <template v-else>{{ formatNumber(ringkasanHrd?.total ?? 0) }} Menunggu HRD</template>
+            </span>
+            <span v-if="(ringkasanHrd?.tanpa_atasan || 0) > 0" class="hrd-pill is-warn">
+              {{ formatNumber(ringkasanHrd?.tanpa_atasan || 0) }} Tanpa Atasan
+            </span>
+          </div>
+          <div class="hrd-compact-sub">
+            <template v-if="ringkasanHrdLoading && !ringkasanHrd">Memuat ringkasan pengajuan...</template>
+            <template v-else-if="ringkasanHrd">
+              <template v-if="ringkasanHrd.total > 0 && (ringkasanHrd.tanpa_atasan || 0) > 0">
+                Menunggu HRD: {{ formatNumber(ringkasanHrd.ijin) }} ijin · {{ formatNumber(ringkasanHrd.lembur) }} lembur
+                · Tanpa atasan: {{ formatNumber(ringkasanHrd.tanpa_atasan_ijin || 0) }} ijin · {{ formatNumber(ringkasanHrd.tanpa_atasan_lembur || 0) }} lembur
+              </template>
+              <template v-else-if="ringkasanHrd.total > 0">
+                {{ formatNumber(ringkasanHrd.ijin) }} ijin · {{ formatNumber(ringkasanHrd.lembur) }} lembur siap diputuskan HRD
+              </template>
+              <template v-else-if="(ringkasanHrd.tanpa_atasan || 0) > 0">
+                {{ formatNumber(ringkasanHrd.tanpa_atasan_ijin || 0) }} ijin · {{ formatNumber(ringkasanHrd.tanpa_atasan_lembur || 0) }} lembur belum punya atasan — perlu atur atasan / proses HRD
+              </template>
+              <template v-else>
+                Semua pengajuan ijin &amp; lembur sudah diproses
+              </template>
+            </template>
+            <template v-else>Buka antrian persetujuan ijin &amp; lembur</template>
+          </div>
+        </div>
+        <MsIcon name="chevron_right" :size="16" class="hrd-compact-arrow" />
+      </button>
+    </div>
+
+    <!-- ── PERINGATAN — status global, tidak mengikuti filter/tabs (HRD & SUPER saja) ── -->
     <h3 v-if="bolehAnalisis" class="section-title" style="margin-top: 0">
       <MsIcon name="warning" :size="14" class="section-icon amber" />
       Peringatan
@@ -2910,4 +2998,65 @@ onActivated(() => {
     grid-template-columns: 1fr;
   }
 }
+.hrd-compact-row { margin-bottom: 14px; }
+.hrd-compact-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid #d7dee8;
+  border-radius: 10px;
+  background: #fff;
+  cursor: pointer;
+  text-align: left;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  max-width: 100%;
+  font-family: inherit;
+}
+.hrd-compact-card:hover { border-color: #93b4d6; background: #f8fbff; }
+.hrd-compact-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 34px;
+}
+.hrd-compact-icon.is-warn { background: #fff4e5; color: #c2410c; }
+.hrd-compact-icon.is-ok { background: #e8f5ec; color: #1f7a45; }
+.hrd-compact-body { min-width: 0; }
+.hrd-compact-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.hrd-compact-title { font-size: 13px; font-weight: 700; color: #0f172a; line-height: 1.25; }
+.hrd-compact-sub { font-size: 11px; color: #64748b; margin-top: 3px; line-height: 1.35; }
+.hrd-pill {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.hrd-pill.is-hrd { background: #fef0c7; color: #92400e; border: 1px solid #f59e0b; }
+.hrd-pill.is-ok { background: #e8f5ec; color: #1f7a45; }
+.hrd-pill.is-warn { background: #f1f5f9; color: #334155; border: 1px dashed #64748b; }
+.hrd-compact-arrow { color: #94a3b8; flex: 0 0 auto; margin-left: 2px; }
+
+:root[data-theme="dark"] .hrd-compact-card {
+  background: var(--ds-surface-raised, #1d2b3e);
+  border-color: var(--ds-border, #52647d);
+}
+:root[data-theme="dark"] .hrd-compact-card:hover {
+  background: var(--ds-row-hover, #2d4665);
+}
+:root[data-theme="dark"] .hrd-compact-title { color: var(--ds-text, #e2e8f0); }
+:root[data-theme="dark"] .hrd-compact-sub { color: var(--ds-text-secondary, #bac7d9); }
+:root[data-theme="dark"] .hrd-pill.is-hrd { background: rgba(245, 158, 11, 0.24); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.55); }
+:root[data-theme="dark"] .hrd-pill.is-ok { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; }
+:root[data-theme="dark"] .hrd-pill.is-warn { background: rgba(148, 163, 184, 0.2); color: #e2e8f0; border: 1px dashed rgba(148, 163, 184, 0.65); }
+
 </style>

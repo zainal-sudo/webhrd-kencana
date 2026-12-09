@@ -158,6 +158,7 @@ const routes = [
   { path: "/transaksi/ijin", component: () => import("@/views/transaksi/IjinView.vue"), meta: { requiresAuth: true, title: "Ijin", form: "frmIjin" } },
   { path: "/transaksi/ijin/form", component: () => import("@/views/transaksi/IjinForm.vue"), meta: { requiresAuth: true, title: "Form Ijin", form: "frmIjin" } },
   { path: "/transaksi/ijin-v2/form", component: () => import("@/views/transaksi/Ijin2Form.vue"), meta: { requiresAuth: true, title: "Form Ijin Kolektif", form: "frmIjin2" } },
+  { path: "/transaksi/pengajuan-ijin", redirect: "/transaksi/approval-hrd" },
   { path: "/transaksi/mutasi", component: () => import("@/views/transaksi/MutasiView.vue"), meta: { requiresAuth: true, title: "Mutasi Karyawan", form: "frmMutasiKaryawan" } },
   { path: "/transaksi/mutasi/form", component: () => import("@/views/transaksi/MutasiForm.vue"), meta: { requiresAuth: true, title: "Form Mutasi", form: "frmMutasiKaryawan" } },
   { path: "/transaksi/keluar", component: () => import("@/views/transaksi/KeluarView.vue"), meta: { requiresAuth: true, title: "Karyawan Keluar", form: "frmKeluar" } },
@@ -165,6 +166,12 @@ const routes = [
   { path: "/transaksi/lembur", component: () => import("@/views/transaksi/LemburView.vue"), meta: { requiresAuth: true, title: "Lembur", form: "frmLembur" } },
   { path: "/transaksi/lembur/form", component: () => import("@/views/transaksi/LemburForm.vue"), meta: { requiresAuth: true, title: "Form Lembur", form: "frmLembur" } },
   { path: "/transaksi/lembur-v2/form", component: () => import("@/views/transaksi/Lembur2Form.vue"), meta: { requiresAuth: true, title: "Form Lembur Per NIK", form: "frmLembur2" } },
+  { path: "/transaksi/pengajuan-lembur", redirect: "/transaksi/approval-hrd" },
+  {
+    path: "/transaksi/approval-hrd",
+    component: () => import("@/views/transaksi/ApprovalHrdView.vue"),
+    meta: { requiresAuth: true, title: "Approval Final HRD", form: "frmApprovalHrd" },
+  },
   { path: "/transaksi/perubahan-status", component: () => import("@/views/transaksi/PerubahanStatusView.vue"), meta: { requiresAuth: true, title: "Perubahan Status", form: "frmPerubahanStatus" } },
   { path: "/transaksi/perubahan-status/form", component: () => import("@/views/transaksi/PerubahanStatusForm.vue"), meta: { requiresAuth: true, title: "Form Perubahan Status", form: "frmPerubahanStatus" } },
   { path: "/transaksi/permintaan-karyawan", component: () => import("@/views/transaksi/PermintaanView.vue"), meta: { requiresAuth: true, title: "Permintaan Karyawan", form: "frmPermintaanKaryawan" } },
@@ -261,7 +268,7 @@ router.beforeEach(async (to, from) => {
     }
   }
   const sourceForm = from.meta.form as string | undefined;
-  if (auth.isAuthenticated && (!sourceForm || auth.can(sourceForm)) && from.fullPath !== to.fullPath && !from.meta.publicPenilaian) {
+  if (auth.isAuthenticated && (!sourceForm || auth.can(sourceForm)) && from.fullPath.split("#")[0] !== to.fullPath.split("#")[0] && !from.meta.publicPenilaian) {
     const tabs = useTabsStore();
     if (!confirmDraftNavigation(tabs.generateTabId(from.path, from.query))) return false;
   }

@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from "vue";
+import { ref, computed, watch, onMounted, onUnmounted } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import { useToast } from "vue-toastification";
+import { api } from "@/api/axios";
 import MsIcon from "@/components/MsIcon.vue";
 import AccountAvatar from "@/components/AccountAvatar.vue";
 import AppSidebar from "@/components/layout/AppSidebar.vue";
@@ -13,7 +15,27 @@ import { useTabPageCache } from "@/composables/useTabPageCache";
 import { formatTanggal } from "@/utils/format";
 import { confirmDraftDiscard, protectedTabIds } from "@/utils/unsavedChanges";
 
+interface TiketRingkasHrd {
+  jenis: "ijin" | "lembur";
+  tiket: string;
+  nik: string;
+  nama: string;
+  status: string;
+  status_label: string;
+  tanpa_atasan: boolean;
+  tanggal_buat: string;
+}
+interface RingkasanNotifHrd {
+  ijin: number;
+  lembur: number;
+  total: number;
+  tanpa_atasan: number;
+  aktif_total: number;
+  terbaru: TiketRingkasHrd[];
+}
+
 const router = useRouter();
+const toast = useToast();
 const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
 const tabsStore = useTabsStore();
@@ -25,16 +47,135 @@ const { dark, toggle } = useThemeToggle();
 const now = ref(new Date());
 let clockTimer: number | undefined;
 
+/* ── Notifikasi toast tiket pengajuan ijin/lembur masuk (khusus hak frmApprovalHrd) ── */
+const bolehApprovalHrd = computed(() =>
+  permissionStore.allowedRoutes.includes("/transaksi/approval-hrd")
+);
+const knownTiket = new Map<string, { status: string; tanpa_atasan: boolean }>();
+let notifInitialized = false;
+let notifTimer: number | undefined;
+let notifBusy = false;
+
+function bukaApprovalHrd() {
+  tabsStore.stageTab({
+    title: "Approval Final HRD",
+    path: "/transaksi/approval-hrd",
+    icon: "fact_check",
+    closable: true,
+  });
+  router.push("/transaksi/approval-hrd");
+}
+
+async function muatNotifHrd(bolehToast = true) {
+  if (!authStore.isAuthenticated || !bolehApprovalHrd.value || notifBusy || document.hidden) return;
+  notifBusy = true;
+  try {
+    const res = await api.get("/transaksi/approval-hrd/ringkasan");
+    const d = (res.data?.data || null) as RingkasanNotifHrd | null;
+    if (!d) return;
+    const daftar = Array.isArray(d.terbaru) ? d.terbaru : [];
+
+    if (notifInitialized && bolehToast) {
+      const kejadian: { tipe: "warn" | "info"; pesan: string }[] = [];
+      for (const item of daftar) {
+        const key = `${item.jenis}:${item.tiket}`;
+        const prev = knownTiket.get(key);
+        const jenisLbl = item.jenis === "lembur" ? "Lembur" : "Ijin";
+        if (!prev) {
+          if (item.tanpa_atasan) {
+            kejadian.push({
+              tipe: "warn",
+              pesan: `Tiket baru (tanpa atasan): ${jenisLbl} ${item.tiket} — ${item.nama}. Perlu atur atasan / proses HRD.`,
+            });
+          } else if (item.status === "menunggu_hrd") {
+            kejadian.push({
+              tipe: "info",
+              pesan: `Tiket baru siap ACC HRD: ${jenisLbl} ${item.tiket} — ${item.nama}.`,
+            });
+          }
+        } else if (prev.status !== "menunggu_hrd" && item.status === "menunggu_hrd") {
+          kejadian.push({
+            tipe: "info",
+            pesan: `Siap diproses HRD: ${jenisLbl} ${item.tiket} — ${item.nama}.`,
+          });
+        } else if (!prev.tanpa_atasan && item.tanpa_atasan) {
+          kejadian.push({
+            tipe: "warn",
+            pesan: `Rantai atasan terputus: ${jenisLbl} ${item.tiket} — ${item.nama}. Perlu atur atasan / proses HRD.`,
+          });
+        }
+      }
+      if (kejadian.length > 2) {
+        const adaWarn = kejadian.some((k) => k.tipe === "warn");
+        const fn = adaWarn ? toast.warning : toast.info;
+        fn(`${kejadian.length} pengajuan ijin/lembur baru masuk — klik untuk buka Approval HRD.`, {
+          timeout: 8000,
+          onClick: bukaApprovalHrd,
+        });
+      } else {
+        for (const k of kejadian) {
+          const fn = k.tipe === "warn" ? toast.warning : toast.info;
+          fn(k.pesan, { timeout: k.tipe === "warn" ? 8000 : 7000, onClick: bukaApprovalHrd });
+        }
+      }
+    }
+
+    knownTiket.clear();
+    for (const item of daftar) {
+      knownTiket.set(`${item.jenis}:${item.tiket}`, {
+        status: item.status,
+        tanpa_atasan: Boolean(item.tanpa_atasan),
+      });
+    }
+    notifInitialized = true;
+    window.dispatchEvent(new CustomEvent("hrd:ringkasan", { detail: d }));
+  } catch {
+    // Jangan ganggu shell utama bila polling gagal sementara.
+  } finally {
+    notifBusy = false;
+  }
+}
+
+function mulaiPollingNotif() {
+  if (notifTimer) window.clearInterval(notifTimer);
+  notifTimer = undefined;
+  if (!bolehApprovalHrd.value) {
+    knownTiket.clear();
+    notifInitialized = false;
+    return;
+  }
+  void muatNotifHrd(false);
+  notifTimer = window.setInterval(() => void muatNotifHrd(true), 20000);
+}
+
+function onFocusOrVisible() {
+  if (!document.hidden && bolehApprovalHrd.value) void muatNotifHrd(true);
+}
+
+function tutupUserMenu() {
+  userMenu.value = false;
+}
+
+watch(bolehApprovalHrd, mulaiPollingNotif);
+
 onMounted(() => {
   if (authStore.isAuthenticated && !permissionStore.loaded) permissionStore.fetchAll().catch(() => undefined);
   tabsStore.initDefaultTabs();
   clockTimer = window.setInterval(() => {
     now.value = new Date();
   }, 1000);
+  mulaiPollingNotif();
+  document.addEventListener("visibilitychange", onFocusOrVisible);
+  window.addEventListener("focus", onFocusOrVisible);
+  document.addEventListener("click", tutupUserMenu);
 });
 
 onUnmounted(() => {
   if (clockTimer) window.clearInterval(clockTimer);
+  if (notifTimer) window.clearInterval(notifTimer);
+  document.removeEventListener("visibilitychange", onFocusOrVisible);
+  window.removeEventListener("focus", onFocusOrVisible);
+  document.removeEventListener("click", tutupUserMenu);
 });
 
 const clock = computed(() =>
@@ -105,7 +246,7 @@ function toggleFullscreen() {
           <MsIcon :name="dark ? 'light_mode' : 'dark_mode'" :size="19" />
         </button>
 
-        <div class="user-menu">
+        <div class="user-menu" @click.stop>
           <button class="user-btn" @click="userMenu = !userMenu">
             <AccountAvatar :username="username" />
             <span class="user-info">

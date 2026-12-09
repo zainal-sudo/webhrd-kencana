@@ -1,3 +1,4 @@
+import bcrypt from 'bcryptjs'
 import pool from '../../config/database.js'
 import { success, error, paginated } from '../../helpers/response.js'
 import { buildOrderBy, applyAllColumnFilters } from '../../helpers/browse.js'
@@ -180,6 +181,14 @@ export const lookupKaryawan = async (req, res, next) => {
             where += `${where ? ' AND' : ' WHERE'} k.kar_pab_kode = ?`
             params.push(req.query.pabrik)
         }
+        if (req.query.jabatan_nama) {
+            where += `${where ? ' AND' : ' WHERE'} j.jab_nama LIKE ?`
+            params.push(`%${req.query.jabatan_nama}%`)
+        }
+        if (req.query.hanya_manager === '1') {
+            where += `${where ? ' AND' : ' WHERE'} j.jab_nama LIKE ?`
+            params.push('%manager%')
+        }
 
         const [rows] = await pool.query(
             `SELECT k.kar_Nik AS Nik, k.kar_nama AS Nama, k.kar_kode_absensi AS KodeAbsensi,
@@ -191,7 +200,10 @@ export const lookupKaryawan = async (req, res, next) => {
              ${where} ORDER BY k.kar_nama LIMIT ? OFFSET ?`,
             [...params, perPage, offset]
         )
-        const [cnt] = await pool.query(`SELECT COUNT(*) AS c FROM tkaryawan k ${where}`, params)
+        const [cnt] = await pool.query(
+            `SELECT COUNT(*) AS c FROM tkaryawan k LEFT JOIN tjabatan j ON j.jab_kode = k.kar_jab_kode ${where}`,
+            params
+        )
         paginated(res, rows, { page, per_page: perPage, total: cnt[0].c, last_page: Math.ceil(cnt[0].c / perPage) })
     } catch (err) {
         next(err)
@@ -514,6 +526,21 @@ export const saveKaryawan = async (req, res, next) => {
                 `INSERT INTO tkaryawan (${cols.map((c) => `\`${c}\``).join(',')}) VALUES (${cols.map(() => '?').join(',')})`,
                 [nik, ...FORM_COLUMNS.map((c) => values[c])]
             )
+            // Auto-set password akun mobile karyawan baru (tahun lahir, fallback "123456").
+            try {
+                const mThn = /^(\d{4})/.exec(String(values.kar_tgllahir || '').trim())
+                const plainPwd = mThn && Number(mThn[1]) > 0 ? mThn[1] : '123456'
+                const hashPwd = await bcrypt.hash(plainPwd, 10)
+                await conn.query(
+                    `UPDATE tkaryawan
+                     SET password_mobile = ?, pwd_mobile_aktif = 1,
+                         pwd_mobile_diubah_oleh = 'sistem', pwd_mobile_diubah_pada = NOW()
+                     WHERE kar_Nik = ?`,
+                    [hashPwd, nik]
+                )
+            } catch (pwdErr) {
+                if (pwdErr?.code !== 'ER_BAD_FIELD_ERROR') throw pwdErr
+            }
         }
 
         // foto (base64 / dataURL) — opsional
@@ -688,5 +715,65 @@ export const getHistoryKaryawan = async (req, res, next) => {
         paginated(res, normalizeHistoryRows(rows), { page, per_page: perPage, total: cnt[0].c, last_page: Math.ceil(cnt[0].c / perPage) })
     } catch (err) {
         next(err)
+    }
+}
+
+/**
+ * POST /master/karyawan/:nik/reset-password-mobile
+ * Reset password akun mobile (aplikasi ijin-lembur) ke tahun lahir
+ * (fallback "123456" bila kar_tgllahir kosong), mengaktifkan akun, dan
+ * mencatat jejak ke tpwd_mobile_log. Terproteksi frmResetPwdMobile (edit).
+ */
+export const resetPasswordMobile = async (req, res, next) => {
+    const conn = await pool.getConnection()
+    try {
+        const nik = String(req.params.nik || '').trim()
+        if (!nik) return error(res, 'NIK wajib diisi', 400)
+
+        const [rows] = await conn.query(
+            `SELECT kar_Nik, kar_nama, kar_status_aktif, YEAR(kar_tgllahir) AS tahun
+             FROM tkaryawan WHERE kar_Nik = ?`,
+            [nik]
+        )
+        if (rows.length === 0) return error(res, 'Karyawan tidak ditemukan', 404)
+
+        const k = rows[0]
+        if (Number(k.kar_status_aktif) !== 1) {
+            return error(res, 'Karyawan non aktif tidak dapat direset password mobilenya', 400)
+        }
+
+        const adaTgl = k.tahun !== null && k.tahun !== undefined && Number(k.tahun) > 0 && String(k.tahun) !== '0000'
+        const plain = adaTgl ? String(k.tahun) : '123456'
+        const sumber = adaTgl ? 'tahun_lahir' : 'fallback_default'
+        const keterangan = adaTgl
+            ? 'Reset HRD ke tahun lahir'
+            : 'Reset HRD ke default 123456 (tgl lahir kosong)'
+        const oleh = String(req.user?.user || '').slice(0, 20)
+        const hash = await bcrypt.hash(plain, 10)
+
+        await conn.beginTransaction()
+        await conn.query(
+            `UPDATE tkaryawan
+             SET password_mobile = ?, pwd_mobile_aktif = 1,
+                 pwd_mobile_diubah_oleh = ?, pwd_mobile_diubah_pada = NOW()
+             WHERE kar_Nik = ?`,
+            [hash, oleh, nik]
+        )
+        await conn.query(
+            `INSERT INTO tpwd_mobile_log (lg_nik, lg_oleh, lg_keterangan)
+             VALUES (?, ?, ?)`,
+            [nik, oleh, keterangan]
+        )
+        await conn.commit()
+
+        const pesan = adaTgl
+            ? `Password mobile ${k.kar_nama} (${nik}) berhasil direset ke tahun lahir.`
+            : `Password mobile ${k.kar_nama} (${nik}) berhasil direset ke "123456" (tanggal lahir kosong).`
+        success(res, { nik, nama: k.kar_nama, sumber }, pesan)
+    } catch (err) {
+        await conn.rollback().catch(() => {})
+        next(err)
+    } finally {
+        conn.release()
     }
 }

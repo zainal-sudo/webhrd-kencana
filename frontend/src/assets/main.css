@@ -159,17 +159,20 @@ button.employee-search-button {
   outline-offset: 1px;
 }
 
-/* Fokus aksi tabel di sisi dalam tombol, tanpa mengubah ukuran sel. */
-.app-shell tbody button:focus,
+/* Fokus aksi tabel hanya tampil saat navigasi keyboard (:focus-visible), bukan saat klik mouse. */
+.app-shell tbody button:focus:not(:focus-visible) {
+  outline: none !important;
+  box-shadow: none !important;
+}
 .app-shell tbody button:focus-visible {
-  outline: 3px solid var(--ds-primary, #3B5998) !important;
-  outline-offset: -3px !important;
+  outline: 2px solid var(--ds-primary, #3B5998) !important;
+  outline-offset: -2px !important;
   box-shadow: none !important;
 }
 
 /* Satu border input aktif, bukan border + outline terpisah.
    Inset menebalkan sisi dalam tanpa mengubah ukuran/layout field. */
-input:not(.browse-search-input):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="range"]):not([type="file"]):not([type="button"]):not([type="submit"]):focus,
+input:where(:not(.browse-search-input):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="range"]):not([type="file"]):not([type="button"]):not([type="submit"])):focus,
 select:focus,
 textarea:focus {
   --field-focus-color: var(--ds-primary, #3B5998);
@@ -181,6 +184,15 @@ input[aria-invalid="true"]:focus,
 select[aria-invalid="true"]:focus,
 textarea[aria-invalid="true"]:focus {
   --field-focus-color: var(--ds-error, #dc2626);
+}
+
+/* Input di dalam Vuetify .v-field sudah punya border fokus sendiri (.v-field__outline). */
+.v-field input:focus,
+.v-field textarea:focus {
+  --field-focus-color: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  outline: none !important;
 }
 
 /* Smooth transitions on interactive elements */

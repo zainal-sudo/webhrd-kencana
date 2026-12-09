@@ -10,6 +10,7 @@ import FSelect from "@/components/fields/FSelect.vue";
 import FDate from "@/components/fields/FDate.vue";
 import FNumber from "@/components/fields/FNumber.vue";
 import FTextarea from "@/components/fields/FTextarea.vue";
+import FKaryawanSearch from "@/components/fields/FKaryawanSearch.vue";
 import { api, getErrorMessage } from "@/api/axios";
 import { useAuthStore } from "@/stores/authStore";
 import { useTransactionReset } from "@/composables/useTransactionReset";
@@ -17,7 +18,7 @@ import { useTransactionReset } from "@/composables/useTransactionReset";
 export interface MasterField {
   key: string;
   label: string;
-  type?: "text" | "select" | "date" | "number" | "textarea" | "time";
+  type?: "text" | "select" | "date" | "number" | "textarea" | "time" | "karyawan-search";
   required?: boolean;
   disabled?: boolean;
   placeholder?: string;
@@ -26,6 +27,14 @@ export interface MasterField {
   isKey?: boolean;
   span?: 1 | 2 | 3;
   rows?: number;
+  /** Keterangan kecil di bawah input (mis. aturan validasi). */
+  hint?: string;
+  /** Untuk type karyawan-search: filter hanya jabatan manager. */
+  hanyaManager?: boolean;
+  /** Untuk type karyawan-search: filter karyawan aktif saja (default true). */
+  aktifOnly?: boolean;
+  /** Key sumber label awal saat edit, mis. "Manager_Nama". */
+  labelKey?: string;
 }
 
 const props = withDefaults(
@@ -64,12 +73,16 @@ const resetState = useTransactionReset({ values }, {
 });
 
 onMounted(async () => {
-  for (const f of props.fields) values[f.key] = null;
+  for (const f of props.fields) {
+    values[f.key] = null;
+    if (f.labelKey) values[f.labelKey] = "";
+  }
   if (!isEdit.value) { ready.value = true; resetState.capture(); loading.value = false; return; }
   try {
     const { data } = await api.get(`${props.endpoint}/${encodeURIComponent(idValue.value)}`);
     for (const f of props.fields) {
-      values[f.key] = data.data[f.key] ?? null;
+      values[f.key] = data.data[f.key] ?? (f.isKey ? (data.data.Kode ?? data.data.id) : undefined) ?? null;
+      if (f.labelKey) values[f.labelKey] = data.data[f.labelKey] ?? "";
     }
     ready.value = true;
     resetState.capture();
@@ -87,13 +100,17 @@ async function save(): Promise<string> {
       throw new Error(`${f.label} wajib diisi`);
     }
   }
+  const payload: Record<string, any> = { ...values };
+  for (const f of props.fields) {
+    if (f.labelKey) delete payload[f.labelKey];
+  }
   saving.value = true;
   try {
     if (isEdit.value) {
-      await api.put(`${props.endpoint}/${encodeURIComponent(idValue.value)}`, { ...values });
+      await api.put(`${props.endpoint}/${encodeURIComponent(idValue.value)}`, payload);
       return "Data berhasil diperbarui.";
     }
-    await api.post(props.endpoint, { ...values });
+    await api.post(props.endpoint, payload);
     return "Data berhasil disimpan.";
   } finally {
     saving.value = false;
@@ -182,6 +199,19 @@ const gridCols = computed(() => {
                 :placeholder="f.placeholder"
                 :rows="f.rows || 3"
               />
+              <FKaryawanSearch
+                v-else-if="f.type === 'karyawan-search'"
+                v-model="values[f.key]"
+                :label="f.label"
+                :required="f.required"
+                :disabled="f.disabled || (f.isKey && isEdit)"
+                :placeholder="f.placeholder"
+                :hanya-manager="f.hanyaManager"
+                :aktif-only="f.aktifOnly !== false"
+                :initial-label="f.labelKey ? (values[f.labelKey] || '') : ''"
+                @update:initial-label="(v: string) => { if (f.labelKey) values[f.labelKey] = v; }"
+              />
+              <div v-if="f.hint" class="field-hint">{{ f.hint }}</div>
             </div>
           </div>
         </div>
@@ -212,5 +242,11 @@ const gridCols = computed(() => {
 }
 .cell {
   min-width: 0;
+}
+.field-hint {
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ds-text-muted, #5b6b80);
 }
 </style>

@@ -35,6 +35,7 @@ function bukaPerNik() {
   });
   router.push(path);
 }
+
 </script>
 
 <template>

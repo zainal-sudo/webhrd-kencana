@@ -5,6 +5,7 @@ import { applyKaryawanLookup } from '../../helpers/karyawanLookup.js'
 import { success, error, paginated } from '../../helpers/response.js'
 import { buildOrderBy, applyAllColumnFilters } from '../../helpers/browse.js'
 import { sendExcel } from '../../helpers/excel.js'
+import { denganKunciNomor, nomorDokumenBerikut } from '../../helpers/nomor.js'
 import { normJam, toTime, cekTanggal } from './ijinController.js'
 
 /**
@@ -472,50 +473,60 @@ export const saveLembur = async (req, res, next) => {
 
         const nomorEdit = String(b.nomor || '').trim()
         let nomor = nomorEdit
-        if (nomorEdit) {
-            const [ada] = await pool.query('SELECT lem_nomor FROM tlembur_hdr WHERE lem_nomor = ?', [nomorEdit])
-            if (ada.length === 0) return error(res, 'Nomor lembur tidak ditemukan', 404)
-            await pool.query(
-                `UPDATE tlembur_hdr SET lem_tanggal = ?, lem_bagian = ?, lem_pab_kode = ?, lem_jeniskerja = ?
-                 WHERE lem_nomor = ?`,
-                [tanggal, bagian, pabrik, jenisKerja, nomorEdit]
-            )
-        } else {
-            nomor = await nomorBerikut(tanggal)
-            await pool.query(
-                `INSERT INTO tlembur_hdr (lem_nomor, lem_tanggal, lem_bagian, lem_pab_kode, lem_jeniskerja)
-                 VALUES (?, ?, ?, ?, ?)`,
-                [nomor, tanggal, bagian, pabrik, jenisKerja]
-            )
-        }
 
-        // Delphi: DELETE detail lama lalu INSERT ulang (simpan dalam transaksi).
+        if (atasan) await ensureOtorisasiTable()
+
         const conn = await pool.getConnection()
         try {
-            await conn.beginTransaction()
-            await conn.query('DELETE FROM tlembur_dtl WHERE lemd_lem_nomor = ?', [nomorEdit || nomor])
-            for (const d of detail) {
-                await conn.query(
-                    `INSERT INTO tlembur_dtl (lemd_lem_nomor, lemd_kar_nik, lemd_jammulai, lemd_jamakhir, lemd_keterangan, lemd_panggilan)
-                     VALUES (?, ?, ?, ?, ?, ?)`,
-                    [nomor, d.nik, d.jam_mulai, d.jam_akhir, d.keterangan, d.panggilan]
-                )
+            const simpanDalamTx = async () => {
+                await conn.beginTransaction()
+                try {
+                    if (nomorEdit) {
+                        const [ada] = await conn.query('SELECT lem_nomor FROM tlembur_hdr WHERE lem_nomor = ?', [nomorEdit])
+                        if (ada.length === 0) {
+                            await conn.rollback()
+                            return { status: 404, pesan: 'Nomor lembur tidak ditemukan' }
+                        }
+                        await conn.query(
+                            `UPDATE tlembur_hdr SET lem_tanggal = ?, lem_bagian = ?, lem_pab_kode = ?, lem_jeniskerja = ?
+                             WHERE lem_nomor = ?`,
+                            [tanggal, bagian, pabrik, jenisKerja, nomorEdit]
+                        )
+                    } else {
+                        nomor = await nomorDokumenBerikut(conn, 'LEM.', tanggal)
+                        await conn.query(
+                            `INSERT INTO tlembur_hdr (lem_nomor, lem_tanggal, lem_bagian, lem_pab_kode, lem_jeniskerja)
+                             VALUES (?, ?, ?, ?, ?)`,
+                            [nomor, tanggal, bagian, pabrik, jenisKerja]
+                        )
+                    }
+
+                    await conn.query('DELETE FROM tlembur_dtl WHERE lemd_lem_nomor = ?', [nomorEdit || nomor])
+                    for (const d of detail) {
+                        await conn.query(
+                            `INSERT INTO tlembur_dtl (lemd_lem_nomor, lemd_kar_nik, lemd_jammulai, lemd_jamakhir, lemd_keterangan, lemd_panggilan)
+                             VALUES (?, ?, ?, ?, ?, ?)`,
+                            [nomor, d.nik, d.jam_mulai, d.jam_akhir, d.keterangan, d.panggilan]
+                        )
+                    }
+                    if (atasan) {
+                        await conn.query('INSERT INTO tlistotorisasi (tanggal, nomor, user) VALUES (NOW(), ?, ?)', [
+                            nomor,
+                            atasan,
+                        ])
+                    }
+                    await conn.commit()
+                    return null
+                } catch (e) {
+                    await conn.rollback().catch(() => {})
+                    throw e
+                }
             }
-            if (atasan) {
-                await ensureOtorisasiTable()
-                await conn.query('INSERT INTO tlistotorisasi (tanggal, nomor, user) VALUES (NOW(), ?, ?)', [
-                    nomor,
-                    atasan,
-                ])
-            }
-            await conn.commit()
-        } catch (e) {
-            try {
-                await conn.rollback()
-            } catch {
-                /* abaikan */
-            }
-            throw e
+
+            const early = nomorEdit
+                ? await simpanDalamTx()
+                : await denganKunciNomor(conn, 'LEM.', simpanDalamTx)
+            if (early) return error(res, early.pesan, early.status)
         } finally {
             conn.release()
         }

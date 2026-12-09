@@ -6,6 +6,7 @@ import { buildOrderBy, applyAllColumnFilters } from '../../helpers/browse.js'
 import { sendExcel } from '../../helpers/excel.js'
 import { formatTanggal } from '../../helpers/tanggal.js'
 import { hitungHariKerjaIjin } from '../../helpers/hariKerjaIjin.js'
+import { denganKunciNomor, nomorDokumenBerikut } from '../../helpers/nomor.js'
 
 /** Nilai kolom `time` MySQL -> "HH:MM:SS". */
 export function toTime(v) {
@@ -110,18 +111,6 @@ export async function nomorBerikut(tanggal) {
     )
     const m = rows[0]?.m ? parseInt(rows[0].m, 10) : 0
     return `${prefix}${pad4(m + 1)}`
-}
-
-/** Nomor ke-`offset` setelah max (getmaxnomor2 untuk simpan rentang). */
-async function nomorBerikutOffset(tanggal, offset, conn = pool) {
-    const yyyymm = String(tanggal).slice(0, 7).replace('-', '')
-    const prefix = `IJN.${yyyymm}.`
-    const [rows] = await conn.query(
-        'SELECT MAX(RIGHT(ij_nomor, 4)) AS m FROM tijin WHERE ij_nomor LIKE ?',
-        [`${prefix}%`]
-    )
-    const m = rows[0]?.m ? parseInt(rows[0].m, 10) : 0
-    return `${prefix}${pad4(m + offset)}`
 }
 
 /** cektanggal Delphi: selisih hari kalender dikurangi hari libur diantaranya. */
@@ -455,46 +444,25 @@ export const saveIjin = async (req, res, next) => {
             )
         }
 
-        await conn.beginTransaction()
-        if (tanggal === tanggal2) {
-            if (await cekDuplikat(nik, tanggal)) {
-                if (!b.konfirmasi_duplikat) {
-                    await conn.rollback()
-                    return error(
-                        res,
-                        `NIK ${nik} sudah pernah dibuatkan ijin pada tanggal ${formatTanggal(tanggal)}. Kirim konfirmasi_duplikat=true untuk LANJUT.`,
-                        409
-                    )
-                }
-                peringatan.push(`NIK ${nik} sudah pernah dibuatkan ijin pada tanggal ${formatTanggal(tanggal)}`)
-            }
-            const nomor = await nomorBerikutOffset(tanggal, 1, conn)
-            await conn.query(
-                `INSERT INTO tijin (ij_nomor, ij_ji_id, ij_tanggal, ij_nik, ij_jam, ij_jam2, ij_keterangan, ij_alasan)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-                [nomor, jenisId, tanggal, nik, jam, jam2, keterangan, alasan]
-            )
-            dibuat.push(nomor)
-            if (atasan) {
-                await ensureOtorisasiTable()
-                await conn.query('INSERT INTO tlistotorisasi (tanggal, nomor, user) VALUES (NOW(), ?, ?)', [
-                    nomor,
-                    atasan,
-                ])
-            }
-        } else {
-            let a = 1
-            let tgl = tanggal
-            while (tgl <= tanggal2) {
-                if (await cekDuplikat(nik, tgl)) {
-                    peringatan.push(`NIK ${nik} sudah pernah dibuatkan ijin pada tanggal ${formatTanggal(tgl)}`)
-                }
-                if (!(await cekLibur(tgl))) {
-                    const nomor = await nomorBerikutOffset(tgl, a, conn)
+        const early = await denganKunciNomor(conn, 'IJN.', async () => {
+            await conn.beginTransaction()
+            try {
+                if (tanggal === tanggal2) {
+                    if (await cekDuplikat(nik, tanggal)) {
+                        if (!b.konfirmasi_duplikat) {
+                            await conn.rollback()
+                            return {
+                                status: 409,
+                                pesan: `NIK ${nik} sudah pernah dibuatkan ijin pada tanggal ${formatTanggal(tanggal)}. Kirim konfirmasi_duplikat=true untuk LANJUT.`,
+                            }
+                        }
+                        peringatan.push(`NIK ${nik} sudah pernah dibuatkan ijin pada tanggal ${formatTanggal(tanggal)}`)
+                    }
+                    const nomor = await nomorDokumenBerikut(conn, 'IJN.', tanggal)
                     await conn.query(
                         `INSERT INTO tijin (ij_nomor, ij_ji_id, ij_tanggal, ij_nik, ij_jam, ij_jam2, ij_keterangan, ij_alasan)
                          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-                        [nomor, jenisId, tgl, nik, jam, jam2, keterangan, alasan]
+                        [nomor, jenisId, tanggal, nik, jam, jam2, keterangan, alasan]
                     )
                     dibuat.push(nomor)
                     if (atasan) {
@@ -504,18 +472,48 @@ export const saveIjin = async (req, res, next) => {
                             atasan,
                         ])
                     }
-                    a += 1
+                } else {
+                    let tgl = tanggal
+                    while (tgl <= tanggal2) {
+                        if (await cekDuplikat(nik, tgl)) {
+                            peringatan.push(`NIK ${nik} sudah pernah dibuatkan ijin pada tanggal ${formatTanggal(tgl)}`)
+                        }
+                        if (!(await cekLibur(tgl))) {
+                            const nomor = await nomorDokumenBerikut(conn, 'IJN.', tgl)
+                            await conn.query(
+                                `INSERT INTO tijin (ij_nomor, ij_ji_id, ij_tanggal, ij_nik, ij_jam, ij_jam2, ij_keterangan, ij_alasan)
+                                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+                                [nomor, jenisId, tgl, nik, jam, jam2, keterangan, alasan]
+                            )
+                            dibuat.push(nomor)
+                            if (atasan) {
+                                await ensureOtorisasiTable()
+                                await conn.query('INSERT INTO tlistotorisasi (tanggal, nomor, user) VALUES (NOW(), ?, ?)', [
+                                    nomor,
+                                    atasan,
+                                ])
+                            }
+                        }
+                        const d = new Date(tgl)
+                        d.setDate(d.getDate() + 1)
+                        tgl = d.toISOString().slice(0, 10)
+                    }
+                    if (dibuat.length === 0) {
+                        await conn.rollback()
+                        return {
+                            status: 400,
+                            pesan: 'Semua tanggal pada rentang adalah hari libur — tidak ada data dibuat',
+                        }
+                    }
                 }
-                const d = new Date(tgl)
-                d.setDate(d.getDate() + 1)
-                tgl = d.toISOString().slice(0, 10)
+                await conn.commit()
+                return null
+            } catch (txErr) {
+                await conn.rollback().catch(() => {})
+                throw txErr
             }
-            if (dibuat.length === 0) {
-                await conn.rollback()
-                return error(res, 'Semua tanggal pada rentang adalah hari libur â€” tidak ada data dibuat', 400)
-            }
-        }
-        await conn.commit()
+        })
+        if (early) return error(res, early.pesan, early.status)
         success(
             res,
             { nomor: dibuat, peringatan, otorisasi_by: atasan },

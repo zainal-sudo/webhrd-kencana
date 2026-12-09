@@ -3,6 +3,7 @@ import { validasiJamLembur } from '../../helpers/validasiJamLembur.js'
 import { formatTanggal } from '../../helpers/tanggal.js'
 import { applyKaryawanLookup } from '../../helpers/karyawanLookup.js'
 import { success, error, paginated } from '../../helpers/response.js'
+import { denganKunciNomor, nomorDokumenBerikut } from '../../helpers/nomor.js'
 import { normJam, toTime } from './ijinController.js'
 
 /**
@@ -138,39 +139,30 @@ export const saveLembur2 = async (req, res, next) => {
         }
         if (masalah.length > 0) return error(res, masalah.join('; '), 422)
 
-        // Nomor per baris mengikuti bulannya masing-masing (getmaxnomor).
-        const seqPerBulan = new Map()
-        const prefixOf = (tgl) => `LEM.${tgl.slice(0, 7).replace('-', '')}.`
-        const pad4 = (n) => String(10000 + n).slice(-4)
-
-        await conn.beginTransaction()
-        for (const prefix of new Set(detail.map((d) => prefixOf(d.tanggal)))) {
-            const [mrows] = await conn.query(
-                'SELECT MAX(RIGHT(lem_nomor, 4)) AS m FROM tlembur_hdr WHERE lem_nomor LIKE ?',
-                [`${prefix}%`]
-            )
-            seqPerBulan.set(prefix, mrows[0]?.m ? parseInt(mrows[0].m, 10) : 0)
-        }
-
         const dibuat = []
-        for (const d of detail) {
-            const prefix = prefixOf(d.tanggal)
-            const seq = seqPerBulan.get(prefix) + 1
-            seqPerBulan.set(prefix, seq)
-            const nomor = `${prefix}${pad4(seq)}`
-            await conn.query(
-                `INSERT INTO tlembur_hdr (lem_nomor, lem_tanggal, lem_bagian, lem_pab_kode, lem_jeniskerja)
-                 VALUES (?, ?, ?, ?, ?)`,
-                [nomor, d.tanggal, bagian || '', pabrik, d.keterangan]
-            )
-            await conn.query(
-                `INSERT INTO tlembur_dtl (lemd_lem_nomor, lemd_kar_nik, lemd_jammulai, lemd_jamakhir, lemd_keterangan, lemd_panggilan)
-                 VALUES (?, ?, ?, ?, ?, ?)`,
-                [nomor, nik, d.jam_mulai, d.jam_akhir, d.keterangan, d.panggilan]
-            )
-            dibuat.push(nomor)
-        }
-        await conn.commit()
+        await denganKunciNomor(conn, 'LEM.', async () => {
+            await conn.beginTransaction()
+            try {
+                for (const d of detail) {
+                    const nomor = await nomorDokumenBerikut(conn, 'LEM.', d.tanggal)
+                    await conn.query(
+                        `INSERT INTO tlembur_hdr (lem_nomor, lem_tanggal, lem_bagian, lem_pab_kode, lem_jeniskerja)
+                         VALUES (?, ?, ?, ?, ?)`,
+                        [nomor, d.tanggal, bagian || '', pabrik, d.keterangan]
+                    )
+                    await conn.query(
+                        `INSERT INTO tlembur_dtl (lemd_lem_nomor, lemd_kar_nik, lemd_jammulai, lemd_jamakhir, lemd_keterangan, lemd_panggilan)
+                         VALUES (?, ?, ?, ?, ?, ?)`,
+                        [nomor, nik, d.jam_mulai, d.jam_akhir, d.keterangan, d.panggilan]
+                    )
+                    dibuat.push(nomor)
+                }
+                await conn.commit()
+            } catch (txErr) {
+                await conn.rollback().catch(() => {})
+                throw txErr
+            }
+        })
 
         success(
             res,

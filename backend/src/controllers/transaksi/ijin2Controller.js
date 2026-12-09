@@ -2,6 +2,7 @@ import pool from '../../config/database.js'
 import { formatTanggal } from '../../helpers/tanggal.js'
 import { applyKaryawanLookup } from '../../helpers/karyawanLookup.js'
 import { success, error, paginated } from '../../helpers/response.js'
+import { denganKunciNomor, nomorDokumenBerikut } from '../../helpers/nomor.js'
 import { nomorBerikut, cekTanggal, normJam, PAKAI_JAM2 } from './ijinController.js'
 
 /**
@@ -139,46 +140,45 @@ export const saveIjin2 = async (req, res, next) => {
             if (k.length === 0) return error(res, `NIK ${nik} tidak ada pada master karyawan`, 400)
         }
 
-        // Duplikat NIK+tanggal membatalkan SELURUH batch (seperti Delphi).
-        for (const nik of niks) {
-            const [d] = await conn.query('SELECT 1 FROM tijin WHERE ij_tanggal = ? AND ij_nik = ? LIMIT 1', [
-                tanggal,
-                nik,
-            ])
-            if (d.length > 0) {
-                return error(
-                    res,
-                    `NIK ${nik} sudah pernah dibuatkan ijin pada tanggal ${formatTanggal(tanggal)} — seluruh batch dibatalkan`,
-                    409
-                )
-            }
-        }
-
         const pakai2 = PAKAI_JAM2.includes(jenisId)
         const jam = normJam(b.jam ?? '00:00:00')
         const jam2 = pakai2 ? normJam(b.jam2 ?? '00:00:00') : '00:00:00'
 
-        const yyyymm = tanggal.slice(0, 7).replace('-', '')
-        const prefix = `IJN.${yyyymm}.`
-        const pad4 = (n) => String(10000 + n).slice(-4)
-
-        await conn.beginTransaction()
-        const [mrows] = await conn.query('SELECT MAX(RIGHT(ij_nomor, 4)) AS m FROM tijin WHERE ij_nomor LIKE ?', [
-            `${prefix}%`,
-        ])
-        let seq = mrows[0]?.m ? parseInt(mrows[0].m, 10) : 0
         const dibuat = []
-        for (const nik of niks) {
-            seq += 1
-            const nomor = `${prefix}${pad4(seq)}`
-            await conn.query(
-                `INSERT INTO tijin (ij_nomor, ij_ji_id, ij_tanggal, ij_nik, ij_keterangan, ij_jam, ij_jam2, ij_alasan)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-                [nomor, jenisId, tanggal, nik, keterangan, jam, jam2, alasan]
-            )
-            dibuat.push(nomor)
-        }
-        await conn.commit()
+        const early = await denganKunciNomor(conn, 'IJN.', async () => {
+            await conn.beginTransaction()
+            try {
+                // Duplikat NIK+tanggal membatalkan SELURUH batch (dicek di dalam lock+transaksi).
+                for (const nik of niks) {
+                    const [d] = await conn.query('SELECT 1 FROM tijin WHERE ij_tanggal = ? AND ij_nik = ? LIMIT 1', [
+                        tanggal,
+                        nik,
+                    ])
+                    if (d.length > 0) {
+                        await conn.rollback()
+                        return {
+                            status: 409,
+                            pesan: `NIK ${nik} sudah pernah dibuatkan ijin pada tanggal ${formatTanggal(tanggal)} — seluruh batch dibatalkan`,
+                        }
+                    }
+                }
+                for (const nik of niks) {
+                    const nomor = await nomorDokumenBerikut(conn, 'IJN.', tanggal)
+                    await conn.query(
+                        `INSERT INTO tijin (ij_nomor, ij_ji_id, ij_tanggal, ij_nik, ij_keterangan, ij_jam, ij_jam2, ij_alasan)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+                        [nomor, jenisId, tanggal, nik, keterangan, jam, jam2, alasan]
+                    )
+                    dibuat.push(nomor)
+                }
+                await conn.commit()
+                return null
+            } catch (txErr) {
+                await conn.rollback().catch(() => {})
+                throw txErr
+            }
+        })
+        if (early) return error(res, early.pesan, early.status)
 
         success(
             res,
@@ -188,11 +188,6 @@ export const saveIjin2 = async (req, res, next) => {
                 : `${dibuat.length} ijin berhasil dibuat (${dibuat[0]} s/d ${dibuat[dibuat.length - 1]})`
         )
     } catch (err) {
-        try {
-            await conn.rollback()
-        } catch {
-            /* abaikan */
-        }
         next(err)
     } finally {
         conn.release()

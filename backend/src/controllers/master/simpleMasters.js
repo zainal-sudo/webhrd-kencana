@@ -1,4 +1,4 @@
-﻿import pool from '../../config/database.js'
+import pool from '../../config/database.js'
 import { makeMasterController } from '../../helpers/crud.js'
 import { success, error } from '../../helpers/response.js'
 
@@ -33,8 +33,12 @@ export const departemen = makeMasterController({
 
 /* -- Pabrik / Unit (tpabrik) ------------------------------------------ */
 const genKodePabrik = async () => {
-    const [rows] = await pool.query('SELECT MAX(SUBSTR(pab_kode, 2, 2)) AS m FROM tpabrik')
-    const maxVal = rows[0]?.m ? parseInt(rows[0].m, 10) : 0
+    const [rows] = await pool.query('SELECT pab_kode FROM tpabrik')
+    const nums = rows
+        .map((r) => r.pab_kode)
+        .filter((k) => typeof k === 'string' && /^P\d{2}$/.test(k))
+        .map((k) => parseInt(k.slice(1), 10))
+    const maxVal = nums.length > 0 ? Math.max(...nums) : 0
     return `P${String(100 + maxVal + 1).slice(-2)}`
 }
 
@@ -51,7 +55,7 @@ export const pabrik = makeMasterController({
         pab_path: 'Path',
     },
     order: 'ORDER BY pab_kode',
-    required: ['pab_kode', 'pab_nama'],
+    required: ['pab_nama'],
     label: 'Pabrik',
     editable: true,
     keyGen: genKodePabrik,

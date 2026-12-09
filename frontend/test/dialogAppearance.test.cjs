@@ -16,6 +16,12 @@ test('Shared dialog style is imported after theme, targets modal families and ex
   assert.match(source, /prefers-reduced-transparency/);
   assert.doesNotMatch(source, /\.v-overlay\s*\{/);
   assert.doesNotMatch(fs.readFileSync(path.join(root, 'assets/main.css'), 'utf8'), /\.v-overlay\s*\{[^}]*backdrop-filter/);
+  assert.match(source, /\.v-dialog > \.v-overlay__content:focus-visible[\s\S]*?outline:\s*none/);
+
+  const vuetify = fs.readFileSync(path.join(root, 'plugins/vuetify.ts'), 'utf8');
+  assert.match(vuetify, /close:\s*["']mdi-close["']/);
+  assert.match(vuetify, /print:\s*["']mdi-printer["']/);
+  assert.match(vuetify, /sets:\s*\{\s*mdi:\s*mdiIconSet,?\s*\}/);
 });
 
 test('Browser modal styles: both families, nested modal, light/dark, mobile, opaque content and unblurred menus', { skip: !browser }, () => {

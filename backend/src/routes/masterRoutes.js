@@ -27,6 +27,7 @@ import {
     deleteKaryawan,
     getFormOptions,
     getHistoryKaryawan,
+    resetPasswordMobile,
 } from '../controllers/master/karyawanController.js'
 import {
     getUserList,
@@ -89,6 +90,7 @@ r.get('/karyawan/nomor', wajibHak('frmKaryawan'), generateNik)
 r.get('/karyawan/rekrutmen-disetujui', wajibHak('frmKaryawan'), lookupRekrutmen)
 r.get('/karyawan/cek-identitas', wajibHak('frmKaryawan'), cekIdentitas)
 r.get('/karyawan/:nik/foto', wajibHak('frmKaryawan'), getFotoKaryawan)
+r.post('/karyawan/:nik/reset-password-mobile', wajibHak('frmResetPwdMobile', 'edit'), resetPasswordMobile)
 r.get('/karyawan/:nik', wajibHak('frmKaryawan'), getKaryawan)
 r.post('/karyawan', wajibHak('frmKaryawan', 'insert'), saveKaryawan)
 r.put('/karyawan/:nik', wajibHak('frmKaryawan', 'edit'), saveKaryawan)

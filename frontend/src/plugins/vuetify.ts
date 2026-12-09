@@ -1,8 +1,35 @@
 import "vuetify/styles";
 import "@mdi/font/css/materialdesignicons.css";
-import { createVuetify } from "vuetify";
+import { h } from "vue";
+import { createVuetify, type IconProps, type IconSet } from "vuetify";
+import { aliases, mdi } from "vuetify/iconsets/mdi";
 import * as components from "vuetify/components";
 import * as directives from "vuetify/directives";
+
+// Map bare Material Symbols names used on Vuetify buttons (e.g. icon="close") to bundled MDI glyphs.
+const BARE_MDI_ICONS: Record<string, string> = {
+  close: "mdi-close",
+  print: "mdi-printer",
+};
+
+export function resolveIconSpec(rawIcon: unknown): { kind: "mdi" | "ms"; icon: string } | null {
+  if (typeof rawIcon !== "string") return null;
+  const raw = rawIcon.trim();
+  if (!raw) return null;
+  if (BARE_MDI_ICONS[raw]) return { kind: "mdi", icon: BARE_MDI_ICONS[raw] };
+  if (!raw.startsWith("mdi-") && !raw.includes(" ")) return { kind: "ms", icon: raw };
+  return { kind: "mdi", icon: raw };
+}
+
+const mdiIconSet: IconSet = {
+  component: (props: IconProps) => {
+    const resolved = resolveIconSpec(props.icon);
+    if (resolved?.kind === "ms") {
+      return h(props.tag || "i", { class: "material-symbols-outlined ms-icon" }, resolved.icon);
+    }
+    return h(mdi.component, { tag: props.tag, icon: resolved?.icon ?? props.icon });
+  },
+};
 
 /** Tema Web HRD Kencana — Steel Blue, gaya desktop klasik (sama seperti HRD Delphi). */
 const kencanaTheme = {
@@ -46,6 +73,13 @@ const kencanaDarkTheme = {
 export default createVuetify({
   components,
   directives,
+  icons: {
+    defaultSet: "mdi",
+    aliases,
+    sets: {
+      mdi: mdiIconSet,
+    },
+  },
   theme: {
     defaultTheme: "kencanaTheme",
     themes: {

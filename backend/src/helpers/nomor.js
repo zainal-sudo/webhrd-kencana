@@ -91,3 +91,62 @@ export async function nomorKodeAbsensi() {
     const maxVal = rows[0]?.m ? parseInt(rows[0].m, 10) : 0
     return String(maxVal + 1)
 }
+
+/**
+ * Kunci eksklusif tingkat seri (MariaDB/MySQL GET_LOCK) agar penerbitan nomor
+ * dokumen (`IJN.` / `LEM.`) tidak bentrok antar Approval HRD, form manual HRIS,
+ * maupun proses otomatis.
+ *
+ * Callback `fn` WAJIB menjalankan `beginTransaction()`, `commit()`, dan
+ * `rollback()` di dalamnya supaya `RELEASE_LOCK` selalu dieksekusi SESUDAH
+ * transaksi selesai (aman terhadap snapshot InnoDB REPEATABLE READ).
+ */
+export async function denganKunciNomor(conn, seri, fn, timeoutDetik = 15) {
+    const kunci = `hrd2:nomor:${String(seri || '').replace(/\.$/, '').toUpperCase()}`
+    let terkunci = false
+    try {
+        const [rows] = await conn.query('SELECT GET_LOCK(?, ?) AS ok', [kunci, timeoutDetik])
+        if (Number(rows?.[0]?.ok) !== 1) {
+            const err = new Error('Server sedang sibuk menerbitkan nomor dokumen, silakan coba lagi.')
+            err.statusCode = 503
+            throw err
+        }
+        terkunci = true
+    } catch (err) {
+        // Unit test SQLite in-memory tidak memiliki fungsi GET_LOCK.
+        if (!String(err?.message || '').includes('no such function')) throw err
+    }
+
+    try {
+        return await fn()
+    } finally {
+        if (terkunci) {
+            await conn.query('SELECT RELEASE_LOCK(?)', [kunci]).catch(() => {})
+        }
+    }
+}
+
+/**
+ * Nomor dokumen bulanan berikutnya (`IJN.YYYYMM.NNNN` / `LEM.YYYYMM.NNNN`)
+ * langsung dari `tijin` / `tlembur_hdr`. Panggil di dalam `denganKunciNomor`
+ * & transaksi aktif pada koneksi yang sama.
+ */
+export async function nomorDokumenBerikut(conn, nomorDok, tanggal) {
+    const pfxBase = String(nomorDok || '').endsWith('.') ? String(nomorDok) : `${nomorDok}.`
+    const per = String(tanggal || '').slice(0, 7).replace('-', '')
+    const prefix = `${pfxBase}${per}.`
+    const tabel = pfxBase === 'IJN.' ? 'tijin' : 'tlembur_hdr'
+    const kolom = pfxBase === 'IJN.' ? 'ij_nomor' : 'lem_nomor'
+    const [rows] = await conn.query(
+        `SELECT MAX(RIGHT(\`${kolom}\`, 4)) AS m FROM \`${tabel}\` WHERE \`${kolom}\` LIKE ?`,
+        [`${prefix}%`]
+    )
+    const m = rows[0]?.m ? parseInt(rows[0].m, 10) : 0
+    const berikut = (Number.isFinite(m) ? m : 0) + 1
+    if (berikut > 9999) {
+        const err = new Error(`Nomor ${prefix} sudah habis (maks 9999)`)
+        err.statusCode = 500
+        throw err
+    }
+    return `${prefix}${pad(berikut, 4)}`
+}

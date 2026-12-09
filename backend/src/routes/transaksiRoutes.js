@@ -23,6 +23,15 @@ import {
     deleteIjin,
 } from '../controllers/transaksi/ijinController.js'
 import {
+    listIjin as listPengajuanIjinMobile,
+    listLembur as listPengajuanLemburMobile,
+    detailIjin as detailPengajuanIjinMobile,
+    detailLembur as detailPengajuanLemburMobile,
+    lampiranIjin as lampiranPengajuanIjinMobile,
+    ringkasanAntrianHrd as ringkasanApprovalHrd,
+} from '../controllers/transaksi/pengajuanMobileController.js'
+import { prosesApprovalHrdLokal, ubahApprovalHrdLokal } from '../controllers/transaksi/approvalHrdController.js'
+import {
     getMutasiList,
     getMutasi,
     getNomor as getNomorMutasi,
@@ -206,6 +215,36 @@ r.post('/lembur/cek-absensi', wajibHak('frmLembur'), cekAbsensi)
 r.post('/lembur', wajibHak('frmLembur', 'insert'), saveLembur)
 r.put('/lembur', wajibHak('frmLembur', 'edit'), saveLembur)
 r.delete('/lembur/:nomor', wajibHak('frmLembur', 'delete'), deleteLembur)
+
+/* ── Monitor pengajuan dari aplikasi karyawan (READ-ONLY) ──
+ * Sumber: `tpengajuan_ijin`/`tpengajuan_lembur` (database bersama hrd2).
+ * Tidak mengubah status/dokumen; hanya menampilkan tiket, tahapan, dan
+ * lampiran (setelah Manager menyetujui) untuk verifikasi HRD. */
+r.get('/pengajuan-mobile/ijin/lampiran/:id', wajibHak('frmIjin'), lampiranPengajuanIjinMobile)
+r.get('/pengajuan-mobile/ijin/:tiket', wajibHak('frmIjin'), detailPengajuanIjinMobile)
+r.get('/pengajuan-mobile/ijin', wajibHak('frmIjin'), listPengajuanIjinMobile)
+r.get('/pengajuan-mobile/lembur/:tiket', wajibHak('frmLembur'), detailPengajuanLemburMobile)
+r.get('/pengajuan-mobile/lembur', wajibHak('frmLembur'), listPengajuanLemburMobile)
+
+/* ── Approval FINAL HRD ──
+ * Menu/hak khusus `frmApprovalHrd`; sengaja TIDAK memakai frmIjin/frmLembur.
+ * Daftar selalu dibatasi ke status `menunggu_hrd`.
+ * GET list/detail/lampiran: DB-direct (pengajuanMobileController).
+ * POST approval: lokal via prosesApprovalHrdLokal (service transaksi approval HRD),
+ * identitas pelaku HANYA dari JWT terverifikasi, bukan dari body browser.
+ * Endpoint lama /hrd/* di ijin-lembur tetap aktif (tidak dihapus/nonaktifkan). */
+const defaultStatusHrd = (req, _res, next) => {
+        if (!req.query.status) req.query.status = 'menunggu_hrd'
+        next()
+    }
+r.get('/approval-hrd/ringkasan', wajibHak('frmApprovalHrd'), ringkasanApprovalHrd)
+r.get('/approval-hrd/ijin', wajibHak('frmApprovalHrd'), defaultStatusHrd, listPengajuanIjinMobile)
+r.get('/approval-hrd/ijin/lampiran/:id', wajibHak('frmApprovalHrd'), lampiranPengajuanIjinMobile)
+r.get('/approval-hrd/ijin/:tiket', wajibHak('frmApprovalHrd'), detailPengajuanIjinMobile)
+r.get('/approval-hrd/lembur', wajibHak('frmApprovalHrd'), defaultStatusHrd, listPengajuanLemburMobile)
+r.get('/approval-hrd/lembur/:tiket', wajibHak('frmApprovalHrd'), detailPengajuanLemburMobile)
+r.post('/approval-hrd/:jenis/:tiket', wajibHak('frmApprovalHrd', 'edit'), prosesApprovalHrdLokal)
+r.put('/approval-hrd/:jenis/:tiket', wajibHak('frmApprovalHrd', 'edit'), ubahApprovalHrdLokal)
 
 /* ── Perubahan Status (ufrmBrowsePerubahanStatus + ufrmPerubahanStatus, `frmPerubahanStatus`) ── */
 r.get('/perubahan-status', wajibHak('frmPerubahanStatus'), getPerubahanStatusList)
