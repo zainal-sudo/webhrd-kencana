@@ -2,7 +2,7 @@ import pool from '../../config/database.js'
 import { applyKaryawanLookup } from '../../helpers/karyawanLookup.js'
 import { success, error, paginated } from '../../helpers/response.js'
 import { buildOrderBy, applyAllColumnFilters } from '../../helpers/browse.js'
-import { sendExcel } from '../../helpers/excel.js'
+import { sendPenilaianExcel } from '../../helpers/penilaianExcel.js'
 
 /**
  * Modul Penilaian 3 Bulan â€” cerminan unit Delphi:
@@ -110,9 +110,24 @@ export const getPenilaianList = async (req, res, next) => {
         const orderBy = buildOrderBy(req.query, HDR_COLUMNS, 'ORDER BY h.pb_tanggal DESC, h.pb_nomor DESC')
 
         if (req.query.export === 'xlsx') {
-            const [all] = await pool.query(`${HDR_SELECT}${where} ${orderBy} LIMIT 50000`, params)
-            return sendExcel(res, 'Penilaian-3-Bulan', Object.keys(HDR_COLUMNS), all,
-                { headLabels: { Periode: 'Periode Bl', Periode2: 'Periode s/d' }, requestedColumns: req.query.columns })
+            const [all] = await pool.query(
+                `SELECT h.pb_pab_kode AS Pabrik, p.pab_nama AS PabrikNama,
+                        h.pb_nomor AS Nomor, h.pb_tanggal AS Tanggal,
+                        h.pb_tahun AS Tahun, h.pb_periode AS Periode, h.pb_periode2 AS Periode2,
+                        d.pbd_nik AS Nik, k.kar_nama AS Nama,
+                        d.pbd_jab_kode AS Jabatan,
+                        COALESCE(NULLIF(d.pbd_bagian, ''), k.kar_bagian, '') AS Bagian,
+                        d.pbd_nilai AS Nilai, d.pbd_kriteria AS Kriteria, d.pbd_keterangan AS Keterangan
+                 FROM tpenilaian3bulan h
+                 INNER JOIN tpenilaian3bulan_dtl d ON d.pbd_pb_nomor = h.pb_nomor
+                 LEFT JOIN tpabrik p ON p.pab_kode = h.pb_pab_kode
+                 LEFT JOIN tkaryawan k ON k.kar_Nik = d.pbd_nik
+                 ${where}
+                 ORDER BY h.pb_pab_kode ASC, h.pb_tanggal ASC, h.pb_nomor ASC, d.pbd_nik ASC
+                 LIMIT 100000`,
+                params
+            )
+            return sendPenilaianExcel(res, all)
         }
 
         const [cnt] = await pool.query(`SELECT COUNT(*) AS total ${HDR_FROM}${where}`, params)
