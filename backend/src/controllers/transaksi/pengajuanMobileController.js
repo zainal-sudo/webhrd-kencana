@@ -651,7 +651,11 @@ function ringkasanHrd(karyawan) {
         else if (k.status_hrd === 'ditolak') tolak++
         else menunggu++
     }
-    return { setuju, tolak, menunggu, ringkasan: `${setuju} diterima, ${tolak} ditolak, ${menunggu} menunggu` }
+    const bagian = []
+    if (setuju > 0) bagian.push(`${setuju} diterima`)
+    if (tolak > 0) bagian.push(`${tolak} ditolak`)
+    if (menunggu > 0) bagian.push(`${menunggu} menunggu`)
+    return { setuju, tolak, menunggu, ringkasan: bagian.join(', ') || '0 karyawan' }
 }
 
 export const detailIjin = async (req, res, next) => {

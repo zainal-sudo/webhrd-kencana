@@ -570,7 +570,7 @@ function refreshAfterDelete() {
   if (rows.value.length === 1 && page.value > 1) page.value -= 1;
   fetchData();
 }
-defineExpose({ refresh, refreshAfterDelete, getQueryParams: () => buildParams(false) });
+defineExpose({ refresh, refreshAfterDelete, hasExpanded: () => expandedKeys.value.size > 0, getQueryParams: () => buildParams(false) });
 
 function toggleExpand(row: Record<string, any>) {
   const key = row[props.primaryKey];

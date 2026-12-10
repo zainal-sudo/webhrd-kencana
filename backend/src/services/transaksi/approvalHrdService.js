@@ -375,11 +375,24 @@ function hitungStatusHeader(semuaNik, keputusanHrd, ditolakSebelumnya = new Set(
         else status = 'sebagian'
     }
     const label = STATUS_LABEL[status] || status
-    const ringkasan = `${setuju} diterima, ${tolak} ditolak, ${menunggu} menunggu`
+    const bagian = []
+    if (setuju > 0) bagian.push(`${setuju} diterima`)
+    if (tolak > 0) bagian.push(`${tolak} ditolak`)
+    if (menunggu > 0) bagian.push(`${menunggu} menunggu`)
+    const ringkasan = bagian.join(', ') || '0 karyawan'
     return { status, label, ringkasan, setuju, tolak, menunggu }
 }
 
-export async function prosesHrd(conn, { jenis, tiket, aksi, alasan, catatan, keterangan, by, niks }) {
+function normCapWaktu(v) {
+    if (!v) return ''
+    if (v instanceof Date) return Number.isNaN(v.getTime()) ? '' : v.toISOString().slice(0, 19)
+    return String(v).trim().replace(' ', 'T').slice(0, 19)
+}
+
+export async function prosesHrd(
+    conn,
+    { jenis, tiket, aksi, alasan, catatan, keterangan, by, niks, expected_diedit_pada, expected_hrd_ubah_pada }
+) {
     const key = String(jenis || '').toLowerCase()
     const cfg = key === 'ijin' || key === 'izin' ? JENIS.ijin : key === 'lembur' ? JENIS.lembur : null
     if (!cfg) throw gagal('Jenis harus ijin atau lembur', 400)
@@ -398,6 +411,19 @@ export async function prosesHrd(conn, { jenis, tiket, aksi, alasan, catatan, ket
     if (!STATUS_BISA_HRD.has(statusAwal)) {
         throw gagal(
             `Pengajuan berstatus '${statusAwal}' — HRD hanya bisa memproses pengajuan yang belum selesai.`,
+            409
+        )
+    }
+
+    const dieditCol = cfg.key === 'ijin' ? 'pj_diedit_pada' : 'pl_diedit_pada'
+    if (
+        (expected_diedit_pada !== undefined &&
+            normCapWaktu(expected_diedit_pada) !== normCapWaktu(header[dieditCol])) ||
+        (expected_hrd_ubah_pada !== undefined &&
+            normCapWaktu(expected_hrd_ubah_pada) !== normCapWaktu(header[cfg.hrdUbahPada]))
+    ) {
+        throw gagal(
+            'Data pengajuan baru saja diperbarui. Salin perubahan Anda bila perlu, lalu muat ulang data sebelum memproses.',
             409
         )
     }

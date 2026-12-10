@@ -186,6 +186,7 @@ function setelahApproval() {
 
 defineExpose({
   refresh: () => browse.value?.refresh(),
+  hasExpanded: () => Boolean(browse.value?.hasExpanded?.()),
 });
 </script>
 

@@ -49,6 +49,12 @@ export const prosesApprovalHrdLokal = async (req, res) => {
                     keterangan,
                     by: oleh,
                     ...(niks ? { niks } : {}),
+                    ...(req.body && Object.prototype.hasOwnProperty.call(req.body, 'expected_diedit_pada')
+                        ? { expected_diedit_pada: req.body.expected_diedit_pada }
+                        : {}),
+                    ...(req.body && Object.prototype.hasOwnProperty.call(req.body, 'expected_hrd_ubah_pada')
+                        ? { expected_hrd_ubah_pada: req.body.expected_hrd_ubah_pada }
+                        : {}),
                 })
                 await conn.commit()
                 return resProses

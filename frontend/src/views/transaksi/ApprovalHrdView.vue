@@ -13,7 +13,16 @@ import PengajuanMobileView from "./PengajuanMobileView.vue";
 const jenis = ref<"ijin" | "lembur">("ijin");
 const menungguIjin = ref(0);
 const menungguLembur = ref(0);
+const aktifRef = ref<InstanceType<typeof PengajuanMobileView> | null>(null);
 const riwayatRef = ref<InstanceType<typeof PengajuanMobileView> | null>(null);
+let sigRingkasan = "";
+
+function buatSigRingkasan(d: any): string {
+  const terbaru = Array.isArray(d?.terbaru)
+    ? d.terbaru.map((x: any) => `${x.jenis}:${x.tiket}:${x.status}:${x.tanpa_atasan ? 1 : 0}`).join("|")
+    : "";
+  return `${Number(d?.ijin || 0)}:${Number(d?.lembur || 0)}:${Number(d?.tanpa_atasan || 0)}:${Number(d?.aktif_total || 0)}|${terbaru}`;
+}
 
 function setelahApprovalAtas() {
   void muatRingkasan();
@@ -24,6 +33,7 @@ function terapkanRingkasan(d: any) {
   if (!d) return;
   menungguIjin.value = Number(d.ijin || 0);
   menungguLembur.value = Number(d.lembur || 0);
+  sigRingkasan = buatSigRingkasan(d);
 }
 
 async function muatRingkasan() {
@@ -36,7 +46,15 @@ async function muatRingkasan() {
 }
 
 function onRingkasanLive(ev: Event) {
-  terapkanRingkasan((ev as CustomEvent).detail);
+  const d = (ev as CustomEvent).detail;
+  if (!d) return;
+  const nextSig = buatSigRingkasan(d);
+  const berubah = sigRingkasan !== "" && nextSig !== sigRingkasan;
+  terapkanRingkasan(d);
+  if (berubah) {
+    if (!aktifRef.value?.hasExpanded?.()) aktifRef.value?.refresh();
+    if (!riwayatRef.value?.hasExpanded?.()) riwayatRef.value?.refresh();
+  }
 }
 
 onMounted(() => {
@@ -91,6 +109,7 @@ onUnmounted(() => {
       <div :key="jenis" class="tab-panel">
         <section class="section">
           <PengajuanMobileView
+            ref="aktifRef"
             :jenis="jenis"
             mode="approval"
             default-status="semua"

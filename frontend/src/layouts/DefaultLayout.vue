@@ -52,6 +52,7 @@ const bolehApprovalHrd = computed(() =>
   permissionStore.allowedRoutes.includes("/transaksi/approval-hrd")
 );
 const knownTiket = new Map<string, { status: string; tanpa_atasan: boolean }>();
+let latestTanggalBuat = "";
 let notifInitialized = false;
 let notifTimer: number | undefined;
 let notifBusy = false;
@@ -82,12 +83,15 @@ async function muatNotifHrd(bolehToast = true) {
         const prev = knownTiket.get(key);
         const jenisLbl = item.jenis === "lembur" ? "Lembur" : "Ijin";
         if (!prev) {
-          if (item.tanpa_atasan) {
+          // Hanya anggap tiket baru bila dibuat setelah polling terakhir agar tiket lama yang naik dari posisi #11 tidak memicu toast palsu.
+          const tgl = String(item.tanggal_buat || "");
+          const benarBaru = !latestTanggalBuat || (tgl !== "" && tgl > latestTanggalBuat);
+          if (benarBaru && item.tanpa_atasan) {
             kejadian.push({
               tipe: "warn",
               pesan: `Tiket baru (tanpa atasan): ${jenisLbl} ${item.tiket} — ${item.nama}. Perlu atur atasan / proses HRD.`,
             });
-          } else if (item.status === "menunggu_hrd") {
+          } else if (benarBaru && item.status === "menunggu_hrd") {
             kejadian.push({
               tipe: "info",
               pesan: `Tiket baru siap ACC HRD: ${jenisLbl} ${item.tiket} — ${item.nama}.`,
@@ -120,12 +124,13 @@ async function muatNotifHrd(bolehToast = true) {
       }
     }
 
-    knownTiket.clear();
     for (const item of daftar) {
       knownTiket.set(`${item.jenis}:${item.tiket}`, {
         status: item.status,
         tanpa_atasan: Boolean(item.tanpa_atasan),
       });
+      const tgl = String(item.tanggal_buat || "");
+      if (tgl && tgl > latestTanggalBuat) latestTanggalBuat = tgl;
     }
     notifInitialized = true;
     window.dispatchEvent(new CustomEvent("hrd:ringkasan", { detail: d }));
@@ -141,6 +146,7 @@ function mulaiPollingNotif() {
   notifTimer = undefined;
   if (!bolehApprovalHrd.value) {
     knownTiket.clear();
+    latestTanggalBuat = "";
     notifInitialized = false;
     return;
   }

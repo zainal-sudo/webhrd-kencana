@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useToast } from "vue-toastification";
 import { api, getErrorMessage } from "@/api/axios";
@@ -33,6 +33,9 @@ const data = ref<any>(null);
 const loading = ref(true);
 const pesan = ref("");
 const pesanAksi = ref("");
+const pesanDataBerubah = ref("");
+const detailCardEl = ref<HTMLElement | null>(null);
+const staleBannerEl = ref<HTMLElement | null>(null);
 const memproses = ref(false);
 const formTolak = ref(false);
 const alasan = ref<string | null>(null);
@@ -119,16 +122,14 @@ const somePendingSelected = computed(
 
 const ringkasan = computed(() => {
   const r = data.value?.ringkasan_hrd;
-  if (r?.ringkasan) return r.ringkasan;
-  const list = karyawanList.value;
-  let setuju = 0, tolak = 0, menunggu = 0;
-  for (const k of list) {
-    const s = String(k.status_hrd || "menunggu");
-    if (s === "disetujui") setuju++;
-    else if (s === "ditolak") tolak++;
-    else menunggu++;
-  }
-  return `${setuju} diterima, ${tolak} ditolak, ${menunggu} menunggu`;
+  const setuju = r ? Number(r.setuju || 0) : karyawanList.value.filter((k: any) => String(k.status_hrd || "menunggu") === "disetujui").length;
+  const tolak = r ? Number(r.tolak || 0) : karyawanList.value.filter((k: any) => String(k.status_hrd || "menunggu") === "ditolak").length;
+  const menunggu = r ? Number(r.menunggu || 0) : karyawanList.value.filter((k: any) => !["disetujui", "ditolak"].includes(String(k.status_hrd || "menunggu"))).length;
+  const bagian: string[] = [];
+  if (setuju > 0) bagian.push(`${setuju} diterima`);
+  if (tolak > 0) bagian.push(`${tolak} ditolak`);
+  if (menunggu > 0) bagian.push(`${menunggu} menunggu`);
+  return bagian.join(", ") || "0 karyawan";
 });
 
 const bolehLampiran = computed(() => {
@@ -473,26 +474,30 @@ const tahapanTampil = computed<TahapCard[]>(() => {
         lineFill: "none",
       });
     } else if (t.status === "dilewati") {
+      const target = t.target_nama || t.target_nik || "";
+      const ket = t.catatan || "Dilewati karena diajukan oleh atasan di atasnya";
       items.push({
         kunci: t.tahap,
         label: t.label,
         kelas: "neutral",
         badgeKelas: "neutral",
         badgeText: t.status_label || "Dilewati",
-        subTeks: t.catatan || "Dilewati karena diajukan oleh atasan di atasnya",
+        subTeks: target ? `${target} · ${ket}` : ket,
         alasan: "",
         catatan: "",
         subBlok: [],
         lineFill: "none",
       });
     } else if (t.tahap !== "hrd" && hrdSudahProses) {
+      const target = t.target_nama || t.target_nik || "";
+      const ket = "Diproses langsung oleh HRD tanpa melalui tahap ini";
       items.push({
         kunci: t.tahap,
         label: t.label,
         kelas: "neutral",
         badgeKelas: "neutral",
         badgeText: "Langsung HRD",
-        subTeks: "Diproses langsung oleh HRD tanpa melalui tahap ini",
+        subTeks: target ? `${target} · ${ket}` : ket,
         alasan: "",
         catatan: "",
         subBlok: [],
@@ -512,26 +517,30 @@ const tahapanTampil = computed<TahapCard[]>(() => {
         lineFill: "none",
       });
     } else if (idxTolak >= 0 && i > idxTolak) {
+      const target = t.target_nama || t.target_nik || "";
+      const ket = "Tidak diproses karena ditolak di tahap sebelumnya";
       items.push({
         kunci: t.tahap,
         label: t.label,
         kelas: "neutral",
         badgeKelas: "neutral",
         badgeText: "Dihentikan",
-        subTeks: "Tidak diproses karena ditolak di tahap sebelumnya",
+        subTeks: target ? `${target} · ${ket}` : ket,
         alasan: "",
         catatan: "",
         subBlok: [],
         lineFill: "none",
       });
     } else if (dibatalkan) {
+      const target = t.target_nama || t.target_nik || "";
+      const ket = "Tidak diproses karena pengajuan dibatalkan";
       items.push({
         kunci: t.tahap,
         label: t.label,
         kelas: "neutral",
         badgeKelas: "neutral",
         badgeText: "Dihentikan",
-        subTeks: "Tidak diproses karena pengajuan dibatalkan",
+        subTeks: target ? `${target} · ${ket}` : ket,
         alasan: "",
         catatan: "",
         subBlok: [],
@@ -604,6 +613,7 @@ function toggleSelectAll() {
 async function muat() {
   loading.value = true;
   pesan.value = "";
+  pesanDataBerubah.value = "";
   try {
     const { data: res } = await api.get(
       `${basePath.value}/${props.jenis}/${encodeURIComponent(props.tiket)}`
@@ -641,8 +651,14 @@ async function kirim(aksi: "setuju" | "tolak") {
   }
   memproses.value = true;
   pesanAksi.value = "";
+  pesanDataBerubah.value = "";
   try {
-    const body: Record<string, unknown> = { aksi, niks };
+    const body: Record<string, unknown> = {
+      aksi,
+      niks,
+      expected_diedit_pada: data.value?.diedit_pada || null,
+      expected_hrd_ubah_pada: data.value?.hrd_ubah_pada || null,
+    };
     if (aksi === "tolak") {
       body.alasan = alasan.value;
       body.catatan = catatan.value;
@@ -667,19 +683,64 @@ async function kirim(aksi: "setuju" | "tolak") {
   } catch (e) {
     const status = (e as any)?.response?.status;
     const teks = getErrorMessage(e, "Gagal memproses approval");
-    pesanAksi.value = teks;
-    toast.error(teks);
-    if (status === 409) {
-      await muat();
-      emit("approved");
+    if (status === 409 && /diperbarui/i.test(teks)) {
+      pesanDataBerubah.value = teks;
+      await nextTick();
+      staleBannerEl.value?.scrollIntoView({ behavior: "smooth", block: "center" });
+    } else {
+      pesanAksi.value = teks;
+      toast.error(teks);
+      if (status === 409) {
+        await muat();
+        emit("approved");
+      }
     }
   } finally {
     memproses.value = false;
   }
 }
 
-function setuju() {
-  if (!bisaProses.value) return;
+async function muatUlangStale() {
+  await muat();
+  await nextTick();
+  detailCardEl.value?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+async function tampilkanBannerBerubah(teks: string) {
+  pesanDataBerubah.value = teks;
+  await nextTick();
+  staleBannerEl.value?.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+async function cekDataBerubah(): Promise<boolean> {
+  if (pesanDataBerubah.value) {
+    await tampilkanBannerBerubah(pesanDataBerubah.value);
+    return true;
+  }
+  try {
+    const { data: res } = await api.get(
+      `${basePath.value}/${props.jenis}/${encodeURIComponent(props.tiket)}`
+    );
+    const terbaru = res?.data;
+    if (!terbaru) return false;
+    const berubah =
+      String(terbaru.diedit_pada || "") !== String(data.value?.diedit_pada || "") ||
+      String(terbaru.hrd_ubah_pada || "") !== String(data.value?.hrd_ubah_pada || "") ||
+      String(terbaru.status || "") !== String(data.value?.status || "");
+    if (berubah) {
+      await tampilkanBannerBerubah(
+        "Data pengajuan baru saja diperbarui. Salin perubahan Anda bila perlu, lalu muat ulang data sebelum memproses."
+      );
+      return true;
+    }
+  } catch {
+    // Jika pengecekan awal gagal sementara, biar tetap divalidasi oleh POST 409 di server.
+  }
+  return false;
+}
+
+async function setuju() {
+  if (!bisaProses.value || memproses.value) return;
   const niks = selectedPending.value;
   if (!niks.length) {
     toast.warning("Pilih minimal satu karyawan yang masih menunggu keputusan HRD.");
@@ -689,6 +750,10 @@ function setuju() {
     toast.warning("Tentukan keterangan izin (Sakit / Ijin / Alpha / Lain Lain) terlebih dahulu sebelum menyetujui.");
     return;
   }
+  memproses.value = true;
+  const stale = await cekDataBerubah();
+  memproses.value = false;
+  if (stale) return;
   const ketInfo =
     props.jenis === "ijin" && keteranganHrd.value !== null
       ? ` dengan keterangan "${labelKeteranganIjin(keteranganHrd.value)}"`
@@ -700,6 +765,21 @@ function setuju() {
     `Setujui ${niks.length} karyawan terpilih pada tiket ${props.tiket}${ketInfo}?${infoBypass} Dokumen ijin/lembur akan diterbitkan per NIK.`
   );
   if (yakin) kirim("setuju");
+}
+
+async function toggleFormTolak() {
+  if (formTolak.value) {
+    formTolak.value = false;
+    alasan.value = null;
+    catatan.value = "";
+    return;
+  }
+  if (!bisaProses.value || memproses.value) return;
+  memproses.value = true;
+  const stale = await cekDataBerubah();
+  memproses.value = false;
+  if (stale) return;
+  formTolak.value = true;
 }
 
 function kunciRincian(nik: string, tanggal: string): string {
@@ -908,9 +988,9 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="mobile-detail">
-    <div v-if="loading" class="state">Memuat detail...</div>
-    <div v-else-if="pesan" class="state error">{{ pesan }}</div>
+  <div ref="detailCardEl" class="mobile-detail" :class="{ 'is-reloading': loading && !!data }">
+    <div v-if="loading && !data" class="state">Memuat detail...</div>
+    <div v-else-if="pesan && !data" class="state error">{{ pesan }}</div>
     <template v-else-if="data">
       <!-- Header ringkas: identitas tiket & aksi ubah data -->
       <div class="head">
@@ -1443,7 +1523,7 @@ onUnmounted(() => {
                   type="button"
                   class="btn no"
                   :disabled="memproses || modeUbah || !selectedPending.length"
-                  @click="formTolak = !formTolak; if (!formTolak) { alasan = null; catatan = ''; }"
+                  @click="toggleFormTolak"
                 >
                   Tolak{{ pendingNiks.length > 1 ? ` (${selectedPending.length})` : "" }}
                 </button>
@@ -1483,6 +1563,14 @@ onUnmounted(() => {
             </div>
           </template>
 
+          <Transition name="stale-fade">
+            <div v-if="pesanDataBerubah" ref="staleBannerEl" class="bypass-banner stale-banner" role="alert">
+              <span>{{ pesanDataBerubah }}</span>
+              <button type="button" class="btn ghost sm" :disabled="loading" @click="muatUlangStale">
+                {{ loading ? "Memuat..." : "Muat Ulang" }}
+              </button>
+            </div>
+          </Transition>
           <div v-if="pesanAksi" class="state error">{{ pesanAksi }}</div>
         </div>
       </div>
@@ -1533,6 +1621,11 @@ onUnmounted(() => {
   overflow-wrap: break-word;
   overflow: hidden;
   box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+  transition: opacity 180ms ease;
+}
+.mobile-detail.is-reloading {
+  opacity: 0.65;
+  pointer-events: none;
 }
 .state { padding: 10px 12px; color: var(--ds-text-muted, #5b6b80); }
 .state.error { color: var(--ds-error, #b3261e); padding: 6px 0 0; }
@@ -1997,6 +2090,20 @@ onUnmounted(() => {
   white-space: normal;
   overflow-wrap: break-word;
 }
+.stale-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  margin-bottom: 0;
+}
+.stale-banner > span { flex: 1 1 240px; }
+.stale-fade-enter-active,
+.stale-fade-leave-active { transition: opacity 180ms ease, transform 180ms ease; }
+.stale-fade-enter-from,
+.stale-fade-leave-to { opacity: 0; transform: translateY(-4px); }
 
 .rincian-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 1px 0; }
 .rincian-edit-card {
