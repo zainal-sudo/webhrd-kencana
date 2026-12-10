@@ -1,7 +1,7 @@
 import { success, error } from '../../helpers/response.js'
 import pool from '../../config/database.js'
 import { denganKunciNomor } from '../../helpers/nomor.js'
-import { prosesHrd, ubahPengajuanHrd } from '../../services/transaksi/approvalHrdService.js'
+import { prosesHrd, ubahPengajuanHrd, hapusPengajuanHrd } from '../../services/transaksi/approvalHrdService.js'
 
 const JENIS = new Set(['ijin', 'lembur'])
 const AKSI = new Set(['setuju', 'tolak'])
@@ -89,6 +89,39 @@ export const prosesApprovalHrdLokal = async (req, res) => {
             `[approval-hrd-lokal] tiket=${tiket} jenis=${jenis} aksi=${aksi} oleh=${oleh} status=500${mysqlCode}${mysqlErrno}`,
             err?.stack || err?.message || err
         )
+        return error(res, PESAN_500_AMAN, 500)
+    } finally {
+        conn.release()
+    }
+}
+
+/**
+ * Hapus / batalkan pengajuan oleh HRD dengan alasan wajib.
+ */
+export const hapusApprovalHrdLokal = async (req, res) => {
+    const jenis = String(req.params.jenis || '').toLowerCase()
+    const tiket = String(req.params.tiket || '').trim()
+    const alasan = String(req.body?.alasan ?? '').trim()
+    const oleh = String(req.user?.user || '').trim()
+    if (!oleh) return error(res, 'Sesi tidak valid', 401)
+    if (!JENIS.has(jenis)) return error(res, 'Jenis harus ijin atau lembur', 400)
+    if (!tiket) return error(res, 'Tiket wajib diisi', 400)
+    if (!alasan) return error(res, 'Alasan pembatalan wajib diisi', 400)
+
+    const conn = await pool.getConnection()
+    try {
+        await conn.beginTransaction()
+        const hasil = await hapusPengajuanHrd(conn, { jenis, tiket, alasan, by: oleh })
+        await conn.commit()
+        console.log(`[approval-hrd-hapus] tiket=${tiket} jenis=${jenis} oleh=${oleh} status=ok`)
+        return success(res, hasil, 'Pengajuan berhasil dibatalkan oleh HRD')
+    } catch (err) {
+        await conn.rollback().catch(() => {})
+        const statusCode = Number(err?.statusCode) || 500
+        if ([400, 404, 409].includes(statusCode)) {
+            return error(res, err.message || 'Permintaan tidak valid', statusCode)
+        }
+        console.error(`[approval-hrd-hapus] tiket=${tiket} jenis=${jenis} oleh=${oleh} status=500`, err?.message || err)
         return error(res, PESAN_500_AMAN, 500)
     } finally {
         conn.release()

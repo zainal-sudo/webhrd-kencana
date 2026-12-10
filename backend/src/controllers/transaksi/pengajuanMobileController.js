@@ -50,10 +50,19 @@ function nomorHalaman(req) {
     return { page, perPage, offset: (page - 1) * perPage }
 }
 
-function statusLabelSql(col, approverCol = null) {
+function statusLabelSql(col, approverCol = null, jenis = null, tiketCol = null, pengajuCol = null) {
     const tanpaAtasan = approverCol
         ? `WHEN ${col} = 'menunggu_atasan' AND ${approverCol} IS NULL THEN 'Tanpa Atasan'`
         : ''
+    const batalHrd =
+        jenis && tiketCol && pengajuCol
+            ? `WHEN ${col} = 'dibatalkan' AND EXISTS (
+            SELECT 1 FROM tpengajuan_approval pb
+            WHERE pb.pa_jenis = '${jenis}' AND pb.pa_tiket = ${tiketCol}
+              AND pb.pa_tahap = 'batal' AND COALESCE(pb.pa_by, '') <> COALESCE(${pengajuCol}, '')
+        ) THEN 'Dibatalkan oleh HRD'
+        WHEN ${col} = 'dibatalkan' THEN 'Dibatalkan oleh Pengaju'`
+            : `WHEN ${col} = 'dibatalkan' THEN 'Dibatalkan oleh Pengaju'`
     return `CASE
         ${tanpaAtasan}
         WHEN ${col} = 'menunggu_atasan' THEN 'Menunggu Atasan'
@@ -61,7 +70,7 @@ function statusLabelSql(col, approverCol = null) {
         WHEN ${col} = 'menunggu_hrd' THEN 'Menunggu HRD'
         WHEN ${col} = 'diterima' THEN 'Diterima'
         WHEN ${col} = 'ditolak' THEN 'Ditolak'
-        WHEN ${col} = 'dibatalkan' THEN 'Dibatalkan'
+        ${batalHrd}
         WHEN ${col} = 'sebagian' THEN 'Diterima Sebagian'
         ELSE ${col}
     END`
@@ -100,7 +109,7 @@ const IJIN_COLUMNS = {
     Jml_Lampiran: '(SELECT COUNT(*) FROM tpengajuan_ijin_lampiran_link l WHERE l.pj_tiket = h.pj_tiket)',
     Lampiran: IJIN_LAMPIRAN_SQL,
     Status: 'h.pj_status',
-    Status_Label: statusLabelSql('h.pj_status', 'h.pj_approver_nik'),
+    Status_Label: statusLabelSql('h.pj_status', 'h.pj_approver_nik', 'ijin', 'h.pj_tiket', 'h.pj_pengaju_nik'),
 }
 const IJIN_SORT_COLUMNS = {
     ...IJIN_COLUMNS,
@@ -149,7 +158,7 @@ const LEMBUR_COLUMNS = {
     Jml_Nik: '(SELECT COUNT(DISTINCT d.pl_nik) FROM tpengajuan_lembur_dtl d WHERE d.pl_tiket = h.pl_tiket)',
     Jml_Baris: '(SELECT COUNT(*) FROM tpengajuan_lembur_dtl d WHERE d.pl_tiket = h.pl_tiket)',
     Status: 'h.pl_status',
-    Status_Label: statusLabelSql('h.pl_status', 'h.pl_approver_nik'),
+    Status_Label: statusLabelSql('h.pl_status', 'h.pl_approver_nik', 'lembur', 'h.pl_tiket', 'h.pl_pengaju_nik'),
 }
 const LEMBUR_SORT_COLUMNS = {
     ...LEMBUR_COLUMNS,
@@ -718,7 +727,7 @@ export const detailIjin = async (req, res, next) => {
             keputusanPerNik(pool, 'ijin', tiket, namaMap, rantaiInfo.rantai),
             keputusanHrdPerNik(pool, 'ijin', tiket, namaMap),
             pool.query(
-                `SELECT pa_catatan AS alasan, DATE_FORMAT(pa_pada, '%Y-%m-%d %H:%i:%s') AS pada
+                `SELECT pa_catatan AS alasan, pa_by AS oleh, DATE_FORMAT(pa_pada, '%Y-%m-%d %H:%i:%s') AS pada
                  FROM tpengajuan_approval
                  WHERE pa_jenis = 'ijin' AND pa_tiket = ? AND pa_tahap = 'batal'
                  ORDER BY pa_pada DESC LIMIT 1`,
@@ -735,13 +744,17 @@ export const detailIjin = async (req, res, next) => {
         const tahapan = susunTahapanDinamis(h, 'pj', rantaiInfo, keputusan, namaMap, detailRows[0].length)
         const tolakSebelum = petaTolakSebelum(keputusan)
         const dibatalkanIjin = h.pj_status === 'dibatalkan'
+        const dibatalkanIjinOlehHrd = Boolean(
+            dibatalkanIjin && batalRows[0]?.oleh && String(batalRows[0].oleh) !== String(h.pj_pengaju_nik || '')
+        )
+        const labelBatalIjin = dibatalkanIjinOlehHrd ? 'Dibatalkan oleh HRD' : 'Dibatalkan oleh Pengaju'
         const karyawan = detailRows[0].map((r) => {
             const hrd = petaHrd.get(String(r.nik)) || tolakSebelum.get(String(r.nik))
             return {
                 ...r,
                 nomor_dokumen: r.nomor_dokumen || null,
                 status_hrd: dibatalkanIjin ? 'dibatalkan' : (hrd?.status_hrd || 'menunggu'),
-                status_hrd_label: dibatalkanIjin ? 'Dibatalkan' : (hrd?.status_hrd_label || 'Menunggu HRD'),
+                status_hrd_label: dibatalkanIjin ? labelBatalIjin : (hrd?.status_hrd_label || 'Menunggu HRD'),
                 alasan_hrd: hrd?.alasan_hrd || null,
                 catatan_hrd: hrd?.catatan_hrd || null,
                 by_hrd: hrd?.by_hrd || null,
@@ -755,7 +768,7 @@ export const detailIjin = async (req, res, next) => {
             jenis: 'ijin',
             tiket,
             status: h.pj_status,
-            status_label: STATUS[h.pj_status] || h.pj_status,
+            status_label: dibatalkanIjin ? labelBatalIjin : (STATUS[h.pj_status] || h.pj_status),
             tipe: h.pj_tipe,
             pengaju_nik: h.pj_pengaju_nik,
             pengaju_nama: h.kar_nama,
@@ -866,7 +879,7 @@ export const detailLembur = async (req, res, next) => {
             keputusanPerNik(pool, 'lembur', tiket, namaMap, rantaiInfo.rantai),
             keputusanHrdPerNik(pool, 'lembur', tiket, namaMap),
             pool.query(
-                `SELECT pa_catatan AS alasan, DATE_FORMAT(pa_pada, '%Y-%m-%d %H:%i:%s') AS pada
+                `SELECT pa_catatan AS alasan, pa_by AS oleh, DATE_FORMAT(pa_pada, '%Y-%m-%d %H:%i:%s') AS pada
                  FROM tpengajuan_approval
                  WHERE pa_jenis = 'lembur' AND pa_tiket = ? AND pa_tahap = 'batal'
                  ORDER BY pa_pada DESC LIMIT 1`,
@@ -882,12 +895,16 @@ export const detailLembur = async (req, res, next) => {
         const tahapan = susunTahapanDinamis(h, 'pl', rantaiInfo, keputusan, namaMap, peta.size)
         const tolakSebelum = petaTolakSebelum(keputusan)
         const dibatalkanLembur = h.pl_status === 'dibatalkan'
+        const dibatalkanLemburOlehHrd = Boolean(
+            dibatalkanLembur && batalRows[0]?.oleh && String(batalRows[0].oleh) !== String(h.pl_pengaju_nik || '')
+        )
+        const labelBatalLembur = dibatalkanLemburOlehHrd ? 'Dibatalkan oleh HRD' : 'Dibatalkan oleh Pengaju'
         const karyawan = [...peta.values()].map((k) => {
             const hrd = petaHrd.get(String(k.nik)) || tolakSebelum.get(String(k.nik))
             return {
                 ...k,
                 status_hrd: dibatalkanLembur ? 'dibatalkan' : (hrd?.status_hrd || 'menunggu'),
-                status_hrd_label: dibatalkanLembur ? 'Dibatalkan' : (hrd?.status_hrd_label || 'Menunggu HRD'),
+                status_hrd_label: dibatalkanLembur ? labelBatalLembur : (hrd?.status_hrd_label || 'Menunggu HRD'),
                 alasan_hrd: hrd?.alasan_hrd || null,
                 catatan_hrd: hrd?.catatan_hrd || null,
                 by_hrd: hrd?.by_hrd || null,
@@ -908,7 +925,7 @@ export const detailLembur = async (req, res, next) => {
             jenis: 'lembur',
             tiket,
             status: h.pl_status,
-            status_label: STATUS[h.pl_status] || h.pl_status,
+            status_label: dibatalkanLembur ? labelBatalLembur : (STATUS[h.pl_status] || h.pl_status),
             tipe: h.pl_tipe,
             pengaju_nik: h.pl_pengaju_nik,
             pengaju_nama: h.kar_nama,

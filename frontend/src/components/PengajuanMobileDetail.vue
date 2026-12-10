@@ -106,6 +106,17 @@ const bisaProses = computed(
     ) &&
     pendingNiks.value.length > 0
 );
+const sudahAdaDokumenTerbit = computed(() =>
+  karyawanList.value.some((k: any) => Boolean(String(k.nomor_dokumen || "").trim()))
+);
+const bisaHapus = computed(
+  () =>
+    isApproval.value &&
+    props.bolehApprove &&
+    Boolean(data.value) &&
+    String(data.value?.status || "") !== "dibatalkan" &&
+    !sudahAdaDokumenTerbit.value
+);
 const showCheckbox = computed(() => isApproval.value && bisaProses.value);
 const adalahBypassHrd = computed(
   () => bisaProses.value && String(data.value?.status || "") !== "menunggu_hrd"
@@ -761,11 +772,19 @@ async function setuju() {
   const infoBypass = adalahBypassHrd.value
     ? ` Tiket masih berstatus "${data.value?.status_label}" dan akan disetujui LANGSUNG oleh HRD tanpa menunggu tahap sebelumnya.`
     : "";
+  const infoTerbit =
+    props.jenis === "lembur"
+      ? "Nomor SPL akan diterbitkan per kelompok pabrik, bagian, jenis kerja, dan tanggal."
+      : "Dokumen ijin akan diterbitkan per NIK.";
   const yakin = window.confirm(
-    `Setujui ${niks.length} karyawan terpilih pada tiket ${props.tiket}${ketInfo}?${infoBypass} Dokumen ijin/lembur akan diterbitkan per NIK.`
+    `Setujui ${niks.length} karyawan terpilih pada tiket ${props.tiket}${ketInfo}?${infoBypass} ${infoTerbit}`
   );
   if (yakin) kirim("setuju");
 }
+
+const formHapus = ref(false);
+const alasanHapus = ref("");
+const menghapus = ref(false);
 
 async function toggleFormTolak() {
   if (formTolak.value) {
@@ -775,11 +794,51 @@ async function toggleFormTolak() {
     return;
   }
   if (!bisaProses.value || memproses.value) return;
+  formHapus.value = false;
+  alasanHapus.value = "";
   memproses.value = true;
   const stale = await cekDataBerubah();
   memproses.value = false;
   if (stale) return;
   formTolak.value = true;
+}
+
+function toggleFormHapus() {
+  if (formHapus.value) {
+    formHapus.value = false;
+    alasanHapus.value = "";
+    return;
+  }
+  if (!bisaHapus.value || memproses.value || menghapus.value) return;
+  formTolak.value = false;
+  alasan.value = null;
+  catatan.value = "";
+  formHapus.value = true;
+}
+
+async function kirimHapus() {
+  const alasanTeks = alasanHapus.value.trim();
+  if (!alasanTeks) {
+    toast.warning("Alasan pembatalan wajib diisi.");
+    return;
+  }
+  menghapus.value = true;
+  pesanAksi.value = "";
+  try {
+    await api.post(`/transaksi/approval-hrd/${props.jenis}/${encodeURIComponent(props.tiket)}/hapus`, {
+      alasan: alasanTeks,
+    });
+    toast.success(`Pengajuan ${props.tiket} berhasil dibatalkan.`);
+    formHapus.value = false;
+    alasanHapus.value = "";
+    await muat();
+    emit("approved");
+  } catch (e: any) {
+    pesanAksi.value = e?.response?.data?.message || "Gagal membatalkan pengajuan.";
+    toast.error(pesanAksi.value);
+  } finally {
+    menghapus.value = false;
+  }
 }
 
 function kunciRincian(nik: string, tanggal: string): string {
@@ -1460,9 +1519,27 @@ onUnmounted(() => {
           <div v-if="!bolehApprove" class="locked">
             Anda tidak memiliki hak edit untuk menyetujui atau menolak pengajuan ini.
           </div>
-          <div v-else-if="!bisaProses" class="muted">
-            <template v-if="pendingNiks.length === 0">Semua karyawan sudah diproses ({{ data.status_label }}). Ringkasan: {{ ringkasan }}.</template>
-            <template v-else>Pengajuan berstatus {{ data.status_label }}.</template>
+          <div v-else-if="!bisaProses" class="decision-row">
+            <div class="muted">
+              <template v-if="pendingNiks.length === 0">Semua karyawan sudah diproses ({{ data.status_label }}). Ringkasan: {{ ringkasan }}.</template>
+              <template v-else>Pengajuan berstatus {{ data.status_label }}.</template>
+            </div>
+            <button
+              v-if="bisaHapus"
+              type="button"
+              class="btn danger-outline sm"
+              :disabled="menghapus || modeUbah"
+              @click="toggleFormHapus"
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="3 6 5 6 21 6" />
+                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                <path d="M10 11v6" />
+                <path d="M14 11v6" />
+                <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+              </svg>
+              Batalkan Pengajuan
+            </button>
           </div>
           <template v-else>
             <div
@@ -1476,6 +1553,23 @@ onUnmounted(() => {
             </div>
             <div class="decision-row">
               <div class="decision-info">
+                <button
+                  v-if="bisaHapus && !modeUbah"
+                  type="button"
+                  class="btn danger-outline sm"
+                  :disabled="memproses || menghapus"
+                  @click="toggleFormHapus"
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="3 6 5 6 21 6" />
+                    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                    <path d="M10 11v6" />
+                    <path d="M14 11v6" />
+                    <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+                  </svg>
+                  Batalkan Pengajuan
+                </button>
+                <span v-if="bisaHapus && !modeUbah" class="decision-sep" aria-hidden="true" />
                 <span v-if="modeUbah" class="warn-hint">
                   Simpan atau batalkan perubahan data di atas sebelum memproses approval.
                 </span>
@@ -1562,6 +1656,35 @@ onUnmounted(() => {
               </div>
             </div>
           </template>
+
+          <div v-if="formHapus && bisaHapus" class="reject-form delete-form">
+            <div class="delete-fields">
+              <label class="reject-note">
+                <span>Alasan pembatalan pengajuan (wajib)</span>
+                <input
+                  :value="alasanHapus"
+                  type="text"
+                  maxlength="200"
+                  placeholder="Contoh: Pengajuan duplikat / salah data jadwal..."
+                  :disabled="menghapus"
+                  @input="alasanHapus = ($event.target as HTMLInputElement).value"
+                />
+              </label>
+              <div class="reject-btns">
+                <button type="button" class="btn ghost sm" :disabled="menghapus" @click="toggleFormHapus">
+                  Tutup
+                </button>
+                <button
+                  type="button"
+                  class="btn no sm"
+                  :disabled="menghapus || !alasanHapus.trim()"
+                  @click="kirimHapus"
+                >
+                  {{ menghapus ? "Membatalkan..." : "Ya, Batalkan Pengajuan" }}
+                </button>
+              </div>
+            </div>
+          </div>
 
           <Transition name="stale-fade">
             <div v-if="pesanDataBerubah" ref="staleBannerEl" class="bypass-banner stale-banner" role="alert">
@@ -2024,6 +2147,34 @@ onUnmounted(() => {
   opacity: 1;
 }
 .reject-btns { display: flex; gap: 6px; justify-content: flex-end; }
+.decision-sep {
+  display: inline-block;
+  width: 1px;
+  height: 16px;
+  background: var(--ds-border, #cbd5e1);
+  margin: 0 2px;
+}
+.btn.danger-outline {
+  background: transparent;
+  color: #b91c1c;
+  border: 1px solid #fca5a5;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.btn.danger-outline:hover:not(:disabled) {
+  background: #fef2f2;
+  border-color: #ef4444;
+}
+.delete-fields {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+@media (max-width: 720px) {
+  .delete-fields { grid-template-columns: 1fr; }
+}
 
 /* Compact inline verification/edit box */
 .edit-box {

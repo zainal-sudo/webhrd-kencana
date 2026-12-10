@@ -30,7 +30,7 @@ import {
     lampiranIjin as lampiranPengajuanIjinMobile,
     ringkasanAntrianHrd as ringkasanApprovalHrd,
 } from '../controllers/transaksi/pengajuanMobileController.js'
-import { prosesApprovalHrdLokal, ubahApprovalHrdLokal } from '../controllers/transaksi/approvalHrdController.js'
+import { prosesApprovalHrdLokal, ubahApprovalHrdLokal, hapusApprovalHrdLokal } from '../controllers/transaksi/approvalHrdController.js'
 import {
     getMutasiList,
     getMutasi,
@@ -245,6 +245,7 @@ r.get('/approval-hrd/lembur', wajibHak('frmApprovalHrd'), defaultStatusHrd, list
 r.get('/approval-hrd/lembur/:tiket', wajibHak('frmApprovalHrd'), detailPengajuanLemburMobile)
 r.post('/approval-hrd/:jenis/:tiket', wajibHak('frmApprovalHrd', 'edit'), prosesApprovalHrdLokal)
 r.put('/approval-hrd/:jenis/:tiket', wajibHak('frmApprovalHrd', 'edit'), ubahApprovalHrdLokal)
+r.post('/approval-hrd/:jenis/:tiket/hapus', wajibHak('frmApprovalHrd', 'edit'), hapusApprovalHrdLokal)
 
 /* ── Perubahan Status (ufrmBrowsePerubahanStatus + ufrmPerubahanStatus, `frmPerubahanStatus`) ── */
 r.get('/perubahan-status', wajibHak('frmPerubahanStatus'), getPerubahanStatusList)

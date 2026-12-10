@@ -286,6 +286,29 @@ async function infoKaryawan(conn, niks) {
     return new Map(rows.map((r) => [String(r.nik), r]))
 }
 
+/** Kelompokkan baris lembur terpilih menjadi 1 SPL per (tanggal, pabrik, bagian, jenis_kerja). */
+export function kelompokkanBarisLembur(dtlTarget, header, karyawan) {
+    const baris = [...dtlTarget].sort(
+        (a, b) => String(a.pl_tanggal).localeCompare(String(b.pl_tanggal)) || String(a.pl_nik).localeCompare(String(b.pl_nik))
+    )
+    const grupMap = new Map()
+    for (const d of baris) {
+        const nik = String(d.pl_nik)
+        const tanggal = String(d.pl_tanggal).slice(0, 10)
+        const info = karyawan.get(nik) || {}
+        const pabrik = String(info.pabrik || header.pl_pab_kode || '').trim()
+        if (!pabrik) throw gagal(`Pabrik untuk NIK ${nik} tanggal ${tanggal} tidak diketahui`, 400)
+        const bagian = potong(info.bagian || header.pl_bagian || '', 40)
+        const jenisKerja = potong(header.pl_jenis_kerja || d.pl_keterangan || 'Lembur', 100)
+        const kunci = JSON.stringify([tanggal, pabrik.toUpperCase(), bagian.toUpperCase(), jenisKerja.toUpperCase()])
+        if (!grupMap.has(kunci)) {
+            grupMap.set(kunci, { tanggal, pabrik, bagian, jenisKerja, items: [] })
+        }
+        grupMap.get(kunci).items.push({ d, nik })
+    }
+    return [...grupMap.values()]
+}
+
 async function buatDokumenLembur(conn, header, dtl, tiket, niksTarget) {
     const dtlTarget = dtl.filter((d) => niksTarget.includes(String(d.pl_nik)))
     if (dtlTarget.length === 0) throw gagal('Tidak ada detail lembur untuk NIK terpilih', 400)
@@ -299,50 +322,53 @@ async function buatDokumenLembur(conn, header, dtl, tiket, niksTarget) {
     }
 
     const karyawan = await infoKaryawan(conn, [...new Set(dtlTarget.map((d) => String(d.pl_nik)))])
+    const grupList = kelompokkanBarisLembur(dtlTarget, header, karyawan)
     const hasil = []
     let jumlahDokumen = 0
     let jumlahDetail = 0
 
-    // Per keputusan user: nomor LEM terbit per NIK. Buat 1 hdr+dtl per NIK per tanggal.
-    const baris = [...dtlTarget].sort((a, b) => String(a.pl_tanggal).localeCompare(String(b.pl_tanggal)) || String(a.pl_nik).localeCompare(String(b.pl_nik)))
-    for (const d of baris) {
-        const nik = String(d.pl_nik)
-        const tanggal = String(d.pl_tanggal).slice(0, 10)
-        const info = karyawan.get(nik) || {}
-        const pabrik = String(header.pl_pab_kode || info.pabrik || '').trim()
-        if (!pabrik) throw gagal(`Pabrik untuk NIK ${nik} tanggal ${tanggal} tidak diketahui`, 400)
-        const bagian = potong(header.pl_bagian || info.bagian || '', 40)
-        const jenisKerja = potong(header.pl_jenis_kerja || d.pl_keterangan || 'Lembur', 100)
-
-        const nomor = await nomorDokumen(conn, 'LEM.', tanggal)
+    // 1 nomor SPL per kelompok (pabrik, bagian, jenis kerja, tanggal) dalam aksi ACC yang sama.
+    for (const grup of grupList) {
+        const nomor = await nomorDokumen(conn, 'LEM.', grup.tanggal)
         await conn.query(
             `INSERT INTO tlembur_hdr
                 (lem_nomor, lem_tanggal, lem_bagian, lem_pab_kode, lem_jeniskerja)
              VALUES (?, ?, ?, ?, ?)`,
-            [nomor, tanggal, bagian, pabrik, jenisKerja]
+            [nomor, grup.tanggal, grup.bagian, grup.pabrik, grup.jenisKerja]
         )
-        await conn.query(
-            `INSERT INTO tlembur_dtl
-                (lemd_lem_nomor, lemd_kar_nik, lemd_jammulai, lemd_jamakhir,
-                 lemd_keterangan, lemd_panggilan)
-             VALUES (?, ?, ?, ?, ?, ?)`,
-            [
-                nomor,
-                nik,
-                d.pl_jammulai,
-                d.pl_jamakhir,
-                potong(d.pl_keterangan, 200),
-                Number(d.pl_panggilan) ? 1 : 0,
-            ]
-        )
-        await conn.query(
-            `UPDATE tpengajuan_lembur_dtl SET pl_lem_nomor = ?
-             WHERE pl_tiket = ? AND pl_nik = ? AND pl_tanggal = ?`,
-            [nomor, tiket, nik, d.pl_tanggal]
-        )
+        const niksGrup = []
+        for (const { d, nik } of grup.items) {
+            await conn.query(
+                `INSERT INTO tlembur_dtl
+                    (lemd_lem_nomor, lemd_kar_nik, lemd_jammulai, lemd_jamakhir,
+                     lemd_keterangan, lemd_panggilan)
+                 VALUES (?, ?, ?, ?, ?, ?)`,
+                [
+                    nomor,
+                    nik,
+                    d.pl_jammulai,
+                    d.pl_jamakhir,
+                    potong(d.pl_keterangan, 200),
+                    Number(d.pl_panggilan) ? 1 : 0,
+                ]
+            )
+            await conn.query(
+                `UPDATE tpengajuan_lembur_dtl SET pl_lem_nomor = ?
+                 WHERE pl_tiket = ? AND pl_nik = ? AND pl_tanggal = ?`,
+                [nomor, tiket, nik, d.pl_tanggal]
+            )
+            jumlahDetail += 1
+            niksGrup.push(nik)
+        }
         jumlahDokumen += 1
-        jumlahDetail += 1
-        hasil.push({ nomor, tanggal, pabrik, bagian, jenis_kerja: jenisKerja, niks: [nik] })
+        hasil.push({
+            nomor,
+            tanggal: grup.tanggal,
+            pabrik: grup.pabrik,
+            bagian: grup.bagian,
+            jenis_kerja: grup.jenisKerja,
+            niks: niksGrup,
+        })
     }
 
     return {
@@ -946,6 +972,79 @@ export async function ubahPengajuanHrd(conn, { jenis, tiket, data = {}, by }) {
         hasil.ringkasan_perubahan = ringkasan
     }
     return hasil
+}
+
+/**
+ * Hapus / batalkan pengajuan oleh HRD (soft-delete status 'dibatalkan' + jejak alasan)
+ * agar tetap memicu notifikasi ke karyawan & atasan terkait tanpa ubah schema DB.
+ * Dilarang jika sudah ada nomor dokumen (IJN./LEM.) yang terbit.
+ */
+export async function hapusPengajuanHrd(conn, { jenis, tiket, alasan, by }) {
+    const kunci = normalisasiJenis(jenis)
+    if (!kunci) throw gagal('Jenis harus ijin atau lembur', 400)
+    const cfg = JENIS[kunci]
+    const alasanBersih = potong(alasan, 200)
+    if (!alasanBersih) throw gagal('Alasan pembatalan wajib diisi', 400)
+
+    const [hrows] = await conn.query(
+        `SELECT * FROM \`${cfg.header}\` WHERE \`${cfg.tiket}\` = ? LIMIT 1 FOR UPDATE`,
+        [tiket]
+    )
+    if (hrows.length === 0) throw gagal('Pengajuan tidak ditemukan', 404)
+    const header = hrows[0]
+
+    if (String(header[cfg.status] || '') === 'dibatalkan') {
+        throw gagal('Pengajuan ini sudah dibatalkan sebelumnya', 409)
+    }
+
+    const [[dokRow]] = await conn.query(
+        `SELECT COUNT(*) AS jml FROM \`${cfg.dtl}\`
+         WHERE \`${cfg.tiket}\` = ? AND COALESCE(TRIM(\`${cfg.nomorDtl}\`), '') <> ''`,
+        [tiket]
+    )
+    if (Number(dokRow?.jml || 0) > 0) {
+        throw gagal(
+            'Pengajuan yang sudah diterbitkan dokumennya (IJN/LEM) tidak dapat dibatalkan di sini',
+            409
+        )
+    }
+
+    // Pertahankan approver_nik agar sistem notifikasi tahu atasan yang sedang gilirannya saat dihapus.
+    await conn.query(
+        `UPDATE \`${cfg.header}\` SET \`${cfg.status}\` = 'dibatalkan' WHERE \`${cfg.tiket}\` = ?`,
+        [tiket]
+    )
+    await conn.query(
+        `INSERT INTO tpengajuan_approval
+            (pa_jenis, pa_tiket, pa_nik, pa_tahap, pa_status, pa_alasan, pa_catatan, pa_by)
+         VALUES (?, ?, ?, 'batal', 0, NULL, ?, ?)`,
+        [cfg.key, tiket, header[cfg.pengaju], alasanBersih, by || 'HRD']
+    )
+
+    if (cfg.key === 'ijin') {
+        const [links] = await conn.query(
+            'SELECT lamp_id FROM tpengajuan_ijin_lampiran_link WHERE pj_tiket = ?',
+            [tiket]
+        )
+        await conn.query('DELETE FROM tpengajuan_ijin_lampiran_link WHERE pj_tiket = ?', [tiket])
+        for (const row of links) {
+            await conn.query(
+                `DELETE FROM tpengajuan_ijin_lampiran
+                 WHERE lamp_id = ?
+                   AND NOT EXISTS (SELECT 1 FROM tpengajuan_ijin_lampiran_link WHERE lamp_id = ?)`,
+                [row.lamp_id, row.lamp_id]
+            )
+        }
+    }
+
+    return {
+        jenis: cfg.key,
+        tiket,
+        status: 'dibatalkan',
+        status_label: 'Dibatalkan oleh HRD',
+        batal_alasan: alasanBersih,
+        batal_oleh: by || 'HRD',
+    }
 }
 
 /** Daftar pengajuan yang menunggu HRD (untuk integrasi HRIS). */
