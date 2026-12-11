@@ -148,17 +148,22 @@ export const saveIjin2 = async (req, res, next) => {
         const early = await denganKunciNomor(conn, 'IJN.', async () => {
             await conn.beginTransaction()
             try {
-                // Duplikat NIK+tanggal membatalkan SELURUH batch (dicek di dalam lock+transaksi).
-                for (const nik of niks) {
-                    const [d] = await conn.query('SELECT 1 FROM tijin WHERE ij_tanggal = ? AND ij_nik = ? LIMIT 1', [
-                        tanggal,
-                        nik,
-                    ])
-                    if (d.length > 0) {
+                // Duplikat NIK+tanggal: minta konfirmasi (Lanjut) jika belum dikonfirmasi.
+                if (!b.konfirmasi_duplikat) {
+                    const nikDuplikat = []
+                    for (const nik of niks) {
+                        const [d] = await conn.query('SELECT 1 FROM tijin WHERE ij_tanggal = ? AND ij_nik = ? LIMIT 1', [
+                            tanggal,
+                            nik,
+                        ])
+                        if (d.length > 0) nikDuplikat.push(nik)
+                    }
+                    if (nikDuplikat.length > 0) {
                         await conn.rollback()
                         return {
                             status: 409,
-                            pesan: `NIK ${nik} sudah pernah dibuatkan ijin pada tanggal ${formatTanggal(tanggal)} — seluruh batch dibatalkan`,
+                            perlu_konfirmasi: true,
+                            pesan: `NIK ${nikDuplikat.join(', ')} sudah memiliki izin pada tanggal ${formatTanggal(tanggal)}. Apakah tetap ingin melanjutkan?`,
                         }
                     }
                 }
@@ -178,7 +183,16 @@ export const saveIjin2 = async (req, res, next) => {
                 throw txErr
             }
         })
-        if (early) return error(res, early.pesan, early.status)
+        if (early) {
+            if (early.perlu_konfirmasi) {
+                return res.status(early.status).json({
+                    success: false,
+                    message: early.pesan,
+                    perlu_konfirmasi: true,
+                })
+            }
+            return error(res, early.pesan, early.status)
+        }
 
         success(
             res,

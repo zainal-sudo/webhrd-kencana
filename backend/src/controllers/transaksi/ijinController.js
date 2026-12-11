@@ -453,10 +453,11 @@ export const saveIjin = async (req, res, next) => {
                             await conn.rollback()
                             return {
                                 status: 409,
-                                pesan: `NIK ${nik} sudah pernah dibuatkan ijin pada tanggal ${formatTanggal(tanggal)}. Kirim konfirmasi_duplikat=true untuk LANJUT.`,
+                                perlu_konfirmasi: true,
+                                pesan: `NIK ${nik} sudah memiliki izin pada tanggal ${formatTanggal(tanggal)}. Apakah tetap ingin melanjutkan?`,
                             }
                         }
-                        peringatan.push(`NIK ${nik} sudah pernah dibuatkan ijin pada tanggal ${formatTanggal(tanggal)}`)
+                        peringatan.push(`NIK ${nik} sudah memiliki izin pada tanggal ${formatTanggal(tanggal)}`)
                     }
                     const nomor = await nomorDokumenBerikut(conn, 'IJN.', tanggal)
                     await conn.query(
@@ -473,11 +474,30 @@ export const saveIjin = async (req, res, next) => {
                         ])
                     }
                 } else {
+                    const tglDuplikat = []
+                    let tglCek = tanggal
+                    while (tglCek <= tanggal2) {
+                        if (await cekDuplikat(nik, tglCek)) {
+                            tglDuplikat.push(formatTanggal(tglCek))
+                        }
+                        const dc = new Date(tglCek)
+                        dc.setDate(dc.getDate() + 1)
+                        tglCek = dc.toISOString().slice(0, 10)
+                    }
+                    if (tglDuplikat.length > 0) {
+                        if (!b.konfirmasi_duplikat) {
+                            await conn.rollback()
+                            return {
+                                status: 409,
+                                perlu_konfirmasi: true,
+                                pesan: `NIK ${nik} sudah memiliki izin pada tanggal ${tglDuplikat.join(', ')}. Apakah tetap ingin melanjutkan?`,
+                            }
+                        }
+                        peringatan.push(`NIK ${nik} sudah memiliki izin pada tanggal ${tglDuplikat.join(', ')}`)
+                    }
+
                     let tgl = tanggal
                     while (tgl <= tanggal2) {
-                        if (await cekDuplikat(nik, tgl)) {
-                            peringatan.push(`NIK ${nik} sudah pernah dibuatkan ijin pada tanggal ${formatTanggal(tgl)}`)
-                        }
                         if (!(await cekLibur(tgl))) {
                             const nomor = await nomorDokumenBerikut(conn, 'IJN.', tgl)
                             await conn.query(
@@ -513,7 +533,16 @@ export const saveIjin = async (req, res, next) => {
                 throw txErr
             }
         })
-        if (early) return error(res, early.pesan, early.status)
+        if (early) {
+            if (early.perlu_konfirmasi) {
+                return res.status(early.status).json({
+                    success: false,
+                    message: early.pesan,
+                    perlu_konfirmasi: true,
+                })
+            }
+            return error(res, early.pesan, early.status)
+        }
         success(
             res,
             { nomor: dibuat, peringatan, otorisasi_by: atasan },

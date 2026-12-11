@@ -6,6 +6,7 @@ import { success, error, paginated } from '../../helpers/response.js'
 import { buildOrderBy, applyAllColumnFilters } from '../../helpers/browse.js'
 import { sendExcel } from '../../helpers/excel.js'
 import { denganKunciNomor, nomorDokumenBerikut } from '../../helpers/nomor.js'
+import { cekBentrokLembur } from '../../helpers/lemburOverlap.js'
 import { normJam, toTime, cekTanggal } from './ijinController.js'
 
 /**
@@ -481,6 +482,21 @@ export const saveLembur = async (req, res, next) => {
             const simpanDalamTx = async () => {
                 await conn.beginTransaction()
                 try {
+                    const bentrok = await cekBentrokLembur(
+                        conn,
+                        detail.map((d) => ({
+                            nik: d.nik,
+                            tanggal,
+                            jam_mulai: d.jam_mulai,
+                            jam_akhir: d.jam_akhir,
+                        })),
+                        { kecualiNomor: nomorEdit || null }
+                    )
+                    if (bentrok) {
+                        await conn.rollback()
+                        return { status: 409, pesan: bentrok.pesan }
+                    }
+
                     if (nomorEdit) {
                         const [ada] = await conn.query('SELECT lem_nomor FROM tlembur_hdr WHERE lem_nomor = ?', [nomorEdit])
                         if (ada.length === 0) {

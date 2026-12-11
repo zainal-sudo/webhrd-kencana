@@ -211,6 +211,26 @@ function pilihKaryawan(row: Record<string, any>) {
   cariOpen.value = false;
 }
 
+const dialogDuplikat = ref(false);
+const pesanDuplikat = ref("");
+let duplikatResolve: ((v: string) => void) | undefined;
+let duplikatReject: ((e: Error) => void) | undefined;
+
+async function kirim(konfirmasiDuplikat: boolean): Promise<string> {
+  const niks = baris.value.map((b) => String(b.nik || "").trim()).filter(Boolean);
+  const { data } = await api.post("/transaksi/ijin2", {
+    tanggal: String(values.tanggal).slice(0, 10),
+    jenis_id: parseInt(String(values.jenis_id), 10),
+    keterangan: Number(values.keterangan ?? 3),
+    alasan: values.alasan || "",
+    jam: tidakMasuk.value ? "00:00:00" : normJam(values.jam),
+    jam2: pakaiJam2.value ? normJam(values.jam2) : "00:00:00",
+    niks,
+    konfirmasi_duplikat: konfirmasiDuplikat,
+  });
+  return `${data.message} untuk tanggal ${values.tanggal}`;
+}
+
 async function simpan(): Promise<string> {
   if (!tidakMasuk.value) assertClockTime(values.jam, "Jam");
   if (pakaiJam2.value) assertClockTime(values.jam2, "Jam s/d");
@@ -222,20 +242,38 @@ async function simpan(): Promise<string> {
   if (terlaluLama.value) throw new Error("Tanggal terlalu lama tidak bisa menggunakan modul ini");
 
   try {
-    const { data } = await api.post("/transaksi/ijin2", {
-      tanggal: String(values.tanggal).slice(0, 10),
-      jenis_id: parseInt(String(values.jenis_id), 10),
-      keterangan: Number(values.keterangan ?? 3),
-      alasan: values.alasan || "",
-      jam: tidakMasuk.value ? "00:00:00" : normJam(values.jam),
-      jam2: pakaiJam2.value ? normJam(values.jam2) : "00:00:00",
-      niks,
-    });
-    // BaseForm closes or opens a fresh form after save. Do not erase newer input here.
-    return `${data.message} untuk tanggal ${values.tanggal}`;
-  } catch (e) {
+    return await kirim(false);
+  } catch (e: any) {
+    if (e?.response?.status === 409 && e?.response?.data?.perlu_konfirmasi) {
+      pesanDuplikat.value = e.response.data?.message || "NIK sudah memiliki izin pada tanggal ini. Lanjutkan?";
+      dialogDuplikat.value = true;
+      return await new Promise<string>((resolve, reject) => {
+        duplikatResolve = resolve;
+        duplikatReject = reject;
+      });
+    }
     throw new Error(getErrorMessage(e));
   }
+}
+
+async function lanjutDuplikat() {
+  dialogDuplikat.value = false;
+  try {
+    const msg = await kirim(true);
+    duplikatResolve?.(msg);
+  } catch (e) {
+    duplikatReject?.(new Error(getErrorMessage(e)));
+  } finally {
+    duplikatResolve = undefined;
+    duplikatReject = undefined;
+  }
+}
+
+function batalDuplikat() {
+  dialogDuplikat.value = false;
+  duplikatReject?.(new Error("Penyimpanan dibatalkan; data form tetap dipertahankan."));
+  duplikatResolve = undefined;
+  duplikatReject = undefined;
 }
 
 onMounted(async () => {
@@ -362,6 +400,20 @@ const cariInput = useDialogFocus(() => cariOpen.value);
       </v-card-text>
     </v-card>
   </v-dialog>
+
+  <v-dialog v-model="dialogDuplikat" max-width="440" persistent>
+    <v-card rounded="false">
+      <v-card-title class="dlg-head"><span>Konfirmasi Izin Ganda</span></v-card-title>
+      <v-card-text class="dlg-body">
+        <p class="dup-q">{{ pesanDuplikat }}</p>
+      </v-card-text>
+      <v-card-actions class="pa-4 pt-2">
+        <v-spacer />
+        <v-btn variant="text" color="grey-darken-2" @click="batalDuplikat">Batal</v-btn>
+        <v-btn color="primary" variant="flat" @click="lanjutDuplikat">Lanjut</v-btn>
+      </v-card-actions>
+    </v-card>
+  </v-dialog>
 </template>
 
 <style scoped>
@@ -393,4 +445,5 @@ table.mini th { background: var(--ds-surface-variant, #e0e4ea); border: 1px soli
 table.mini td { border: 1px solid #d5dbe3; padding: 4px 7px; }
 table.mini tr.klik:hover { background: var(--ds-primary-lighten-1, #dbe4f3); cursor: pointer; }
 table.mini .empty { text-align: center; color: #8995a6; padding: 10px; }
+.dup-q { font-size: 13px; font-weight: 700; margin: 0; }
 </style>

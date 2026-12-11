@@ -92,6 +92,10 @@ const basePath = computed(() =>
 );
 
 const karyawanList = computed<any[]>(() => data.value?.karyawan || []);
+const izinLain = computed<any[]>(() => (Array.isArray(data.value?.izin_lain) ? data.value.izin_lain : []));
+function izinLainNik(nik: string): any[] {
+  return izinLain.value.filter((x) => String(x.nik) === String(nik));
+}
 const pendingNiks = computed(() =>
   karyawanList.value
     .filter((k: any) => String(k.status_hrd || "menunggu") === "menunggu")
@@ -1375,7 +1379,15 @@ onUnmounted(() => {
                   />
                 </td>
                 <td class="mono">{{ k.nik }}</td>
-                <td class="emp-name">{{ k.nama || "-" }}</td>
+                <td class="emp-name">
+                  {{ k.nama || "-" }}
+                  <div
+                    v-if="bisaProses && izinLainNik(k.nik).length > 0"
+                    style="font-size: 11px; color: #92400e; font-weight: 600; margin-top: 2px"
+                  >
+                    Punya izin lain di tanggal sama ({{ izinLainNik(k.nik).map((x) => `${x.jenis_izin} · ${x.referensi}`).join("; ") }})
+                  </div>
+                </td>
                 <td>{{ [k.jabatan, k.bagian].filter(Boolean).join(" / ") || "-" }}</td>
                 <td class="mono">{{ k.nomor_dokumen || "-" }}</td>
                 <td>
@@ -1431,7 +1443,15 @@ onUnmounted(() => {
                   />
                 </td>
                 <td class="mono">{{ k.nik }}</td>
-                <td class="emp-name">{{ k.nama || "-" }}</td>
+                <td class="emp-name">
+                  {{ k.nama || "-" }}
+                  <div
+                    v-if="bisaProses && izinLainNik(k.nik).length > 0"
+                    style="font-size: 11px; color: #92400e; font-weight: 600; margin-top: 2px"
+                  >
+                    Punya izin lain di tanggal sama ({{ izinLainNik(k.nik).map((x) => `${x.jenis_izin} · ${x.referensi}`).join("; ") }})
+                  </div>
+                </td>
                 <td>
                   <div
                     v-for="(r, i) in k.rincian"
@@ -1542,6 +1562,15 @@ onUnmounted(() => {
             </button>
           </div>
           <template v-else>
+            <div v-if="izinLain.length > 0 && !modeUbah" class="bypass-banner">
+              <b>Perhatian — Karyawan Sudah Memiliki Izin pada Tanggal Tersebut:</b>
+              <ul style="margin: 4px 0 0 18px; padding: 0">
+                <li v-for="(item, idx) in izinLain" :key="`${item.nik}-${item.referensi}-${idx}`">
+                  <b>{{ item.nama || item.nik }}</b> ({{ item.nik }}) — {{ item.jenis_izin }} tgl {{ item.tanggal }}
+                  (<span class="mono">{{ item.referensi }}</span> · {{ item.status_label }})
+                </li>
+              </ul>
+            </div>
             <div
               v-if="data.rantai_terputus && data.peringatan_atasan && !modeUbah && !['menunggu_hrd', 'diterima', 'ditolak', 'sebagian'].includes(data.status)"
               class="bypass-banner"

@@ -382,10 +382,9 @@ const cariInput = useDialogFocus(() => cariOpen.value);
 
   <v-dialog v-model="dialogDuplikat" max-width="440" persistent>
     <v-card rounded="false">
-      <v-card-title class="dlg-head"><span>Duplikat Ijin</span></v-card-title>
+      <v-card-title class="dlg-head"><span>Konfirmasi Izin Ganda</span></v-card-title>
       <v-card-text class="dlg-body">
-        <p class="dup-msg">{{ pesanDuplikat }}</p>
-        <p class="dup-q">NIK ini dengan tanggal ini sudah dibuatkan ijin — LANJUT?</p>
+        <p class="dup-q">{{ pesanDuplikat }}</p>
       </v-card-text>
       <v-card-actions class="pa-4 pt-2">
         <v-spacer />

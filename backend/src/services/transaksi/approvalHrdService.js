@@ -9,6 +9,7 @@ import {
     gagal,
 } from '../../helpers/approvalHrdConfig.js'
 import { nomorDokumenBerikut } from '../../helpers/nomor.js'
+import { cekBentrokLembur } from '../../helpers/lemburOverlap.js'
 
 /**
  * Service approval FINAL HRD - HRIS (lokal DB hrd2).
@@ -199,10 +200,11 @@ async function buatDokumenIjin(conn, header, dtl, tiket, niksTarget, keteranganI
     const tanggalList = daftarTanggalIjin(header, liburRows.map((r) => r.tanggal))
     const snap = await snapshotTabsensi(conn, niks, tanggalList[0], tanggalList[tanggalList.length - 1])
 
+    // Cek idempotensi tiket ini sendiri; izin ganda lintas tiket/manual diperbolehkan setelah konfirmasi.
     const [existing] = await conn.query(
-        `SELECT ij_nik, ij_tanggal, ij_nomor, no_tiket FROM tijin
-         WHERE ij_nik IN (${inClause(niks)}) AND ij_tanggal IN (${inClause(tanggalList)})`,
-        [...niks, ...tanggalList]
+        `SELECT ij_nik, ij_tanggal, ij_nomor FROM tijin
+         WHERE no_tiket = ? AND ij_nik IN (${inClause(niks)}) AND ij_tanggal IN (${inClause(tanggalList)})`,
+        [tiket, ...niks, ...tanggalList]
     )
     const petaExisting = new Map(
         existing.map((r) => [`${r.ij_nik}|${String(r.ij_tanggal).slice(0, 10)}`, r])
@@ -218,13 +220,6 @@ async function buatDokumenIjin(conn, header, dtl, tiket, niksTarget, keteranganI
             const kunci = `${nik}|${tanggal}`
             const sudah = petaExisting.get(kunci)
             if (sudah) {
-                if (String(sudah.no_tiket || '') !== String(tiket)) {
-                    throw gagal(
-                        `NIK ${nik} sudah punya izin pada ${tanggal} (nomor ${sudah.ij_nomor}); ` +
-                            'transaksi dibatalkan agar tidak terjadi record ganda',
-                        409
-                    )
-                }
                 nomorNik.push(sudah.ij_nomor)
                 continue
             }
@@ -320,6 +315,15 @@ async function buatDokumenLembur(conn, header, dtl, tiket, niksTarget) {
             409
         )
     }
+
+    const barisCek = dtlTarget.map((d) => ({
+        nik: String(d.pl_nik),
+        tanggal: String(d.pl_tanggal || header.pl_tanggal || '').slice(0, 10),
+        jam_mulai: d.pl_jammulai,
+        jam_akhir: d.pl_jamakhir,
+    }))
+    const bentrok = await cekBentrokLembur(conn, barisCek, { kecualiTiket: tiket, cekPending: false })
+    if (bentrok) throw gagal(bentrok.pesan, 409)
 
     const karyawan = await infoKaryawan(conn, [...new Set(dtlTarget.map((d) => String(d.pl_nik)))])
     const grupList = kelompokkanBarisLembur(dtlTarget, header, karyawan)

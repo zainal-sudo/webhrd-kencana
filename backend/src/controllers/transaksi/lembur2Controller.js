@@ -4,6 +4,7 @@ import { formatTanggal } from '../../helpers/tanggal.js'
 import { applyKaryawanLookup } from '../../helpers/karyawanLookup.js'
 import { success, error, paginated } from '../../helpers/response.js'
 import { denganKunciNomor, nomorDokumenBerikut } from '../../helpers/nomor.js'
+import { cekBentrokLembur } from '../../helpers/lemburOverlap.js'
 import { normJam, toTime } from './ijinController.js'
 
 /**
@@ -140,9 +141,23 @@ export const saveLembur2 = async (req, res, next) => {
         if (masalah.length > 0) return error(res, masalah.join('; '), 422)
 
         const dibuat = []
-        await denganKunciNomor(conn, 'LEM.', async () => {
+        const early = await denganKunciNomor(conn, 'LEM.', async () => {
             await conn.beginTransaction()
             try {
+                const bentrok = await cekBentrokLembur(
+                    conn,
+                    detail.map((d) => ({
+                        nik,
+                        tanggal: d.tanggal,
+                        jam_mulai: d.jam_mulai,
+                        jam_akhir: d.jam_akhir,
+                    }))
+                )
+                if (bentrok) {
+                    await conn.rollback()
+                    return { status: 409, pesan: bentrok.pesan }
+                }
+
                 for (const d of detail) {
                     const nomor = await nomorDokumenBerikut(conn, 'LEM.', d.tanggal)
                     await conn.query(
@@ -158,11 +173,13 @@ export const saveLembur2 = async (req, res, next) => {
                     dibuat.push(nomor)
                 }
                 await conn.commit()
+                return null
             } catch (txErr) {
                 await conn.rollback().catch(() => {})
                 throw txErr
             }
         })
+        if (early) return error(res, early.pesan, early.status)
 
         success(
             res,
