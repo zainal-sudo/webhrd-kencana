@@ -28,6 +28,11 @@ function jamPendek(jam) {
     return s.length >= 5 ? s.slice(0, 5) : s
 }
 
+function tglDmy(tgl) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(tgl || '').trim())
+    return m ? `${m[3]}/${m[2]}/${m[1]}` : String(tgl || '')
+}
+
 /**
  * Cek bentrok jam lembur untuk daftar baris `{ nik, tanggal, jam_mulai, jam_akhir }`:
  * 1. Antar-baris dalam pengajuan/input yang sama.
@@ -46,7 +51,7 @@ export async function cekBentrokLembur(conn, baris, opsi = {}) {
             if (String(a.nik) === String(b.nik) && String(a.tanggal) === String(b.tanggal)) {
                 if (jamBentrok(a.jam_mulai, a.jam_akhir, b.jam_mulai, b.jam_akhir)) {
                     return {
-                        pesan: `NIK ${a.nik} memiliki jadwal lembur yang bentrok pada tanggal ${a.tanggal} (${jamPendek(a.jam_mulai)}–${jamPendek(a.jam_akhir)} dan ${jamPendek(b.jam_mulai)}–${jamPendek(b.jam_akhir)}).`,
+                        pesan: `NIK ${a.nik} memiliki jadwal lembur yang bentrok pada tanggal ${tglDmy(a.tanggal)} (${jamPendek(a.jam_mulai)}–${jamPendek(a.jam_akhir)} dan ${jamPendek(b.jam_mulai)}–${jamPendek(b.jam_akhir)}).`,
                     }
                 }
             }
@@ -70,7 +75,7 @@ export async function cekBentrokLembur(conn, baris, opsi = {}) {
         for (const r of splRows) {
             if (jamBentrok(d.jam_mulai, d.jam_akhir, r.mulai, r.akhir)) {
                 return {
-                    pesan: `NIK ${d.nik} sudah memiliki SPL lembur yang bentrok pada tanggal ${d.tanggal} pukul ${jamPendek(r.mulai)}–${jamPendek(r.akhir)} (nomor ${r.nomor}).`,
+                    pesan: `NIK ${d.nik} sudah memiliki SPL lembur yang bentrok pada tanggal ${tglDmy(d.tanggal)} pukul ${jamPendek(r.mulai)}–${jamPendek(r.akhir)} (nomor ${r.nomor}).`,
                 }
             }
         }
@@ -101,7 +106,7 @@ export async function cekBentrokLembur(conn, baris, opsi = {}) {
             for (const r of aktifRows) {
                 if (jamBentrok(d.jam_mulai, d.jam_akhir, r.mulai, r.akhir)) {
                     return {
-                        pesan: `NIK ${d.nik} sudah memiliki pengajuan lembur yang masih diproses dan bentrok pada tanggal ${d.tanggal} pukul ${jamPendek(r.mulai)}–${jamPendek(r.akhir)} (tiket ${r.tiket}).`,
+                        pesan: `NIK ${d.nik} sudah memiliki pengajuan lembur yang masih diproses dan bentrok pada tanggal ${tglDmy(d.tanggal)} pukul ${jamPendek(r.mulai)}–${jamPendek(r.akhir)} (tiket ${r.tiket}).`,
                     }
                 }
             }

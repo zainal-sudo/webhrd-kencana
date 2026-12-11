@@ -679,7 +679,7 @@ async function ambilIzinLainHris(tiket, niks, tanggal, tanggal2, namaMap) {
 
     const [terbit] = await pool.query(
         `SELECT i.ij_nik AS nik,
-                DATE_FORMAT(i.ij_tanggal, '%Y-%m-%d') AS tanggal,
+                DATE_FORMAT(i.ij_tanggal, '%d/%m/%Y') AS tanggal,
                 i.ij_nomor AS referensi,
                 COALESCE(j.ji_keterangan, '') AS jenis_izin
          FROM tijin i
@@ -695,8 +695,8 @@ async function ambilIzinLainHris(tiket, niks, tanggal, tanggal2, namaMap) {
         `SELECT d.pj_nik AS nik,
                 h.pj_tiket AS referensi,
                 h.pj_status AS status,
-                DATE_FORMAT(h.pj_ij_tanggal, '%Y-%m-%d') AS tanggal,
-                DATE_FORMAT(COALESCE(h.pj_ij_tanggal2, h.pj_ij_tanggal), '%Y-%m-%d') AS tanggal2,
+                DATE_FORMAT(h.pj_ij_tanggal, '%d/%m/%Y') AS tanggal,
+                DATE_FORMAT(COALESCE(h.pj_ij_tanggal2, h.pj_ij_tanggal), '%d/%m/%Y') AS tanggal2,
                 COALESCE(j.ji_keterangan, '') AS jenis_izin
          FROM tpengajuan_ijin h
          INNER JOIN tpengajuan_ijin_dtl d ON d.pj_tiket = h.pj_tiket

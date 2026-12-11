@@ -1566,7 +1566,7 @@ onUnmounted(() => {
               <b>Perhatian — Karyawan Sudah Memiliki Izin pada Tanggal Tersebut:</b>
               <ul style="margin: 4px 0 0 18px; padding: 0">
                 <li v-for="(item, idx) in izinLain" :key="`${item.nik}-${item.referensi}-${idx}`">
-                  <b>{{ item.nama || item.nik }}</b> ({{ item.nik }}) — {{ item.jenis_izin }} tgl {{ item.tanggal }}
+                  <b>{{ item.nama || item.nik }}</b> ({{ item.nik }}) — {{ item.jenis_izin }} tanggal {{ item.tanggal }}
                   (<span class="mono">{{ item.referensi }}</span> · {{ item.status_label }})
                 </li>
               </ul>

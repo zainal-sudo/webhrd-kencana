@@ -39,7 +39,7 @@ onMounted(() => {
 const headers = [
   { title: "Kode", key: "kode", width: "100px", align: "center" },
   { title: "Nama Karyawan", key: "nama", minWidth: "180px", align: "start" },
-  { title: "Bagian", key: "bagian", width: "120px", align: "start" },
+  { title: "Bagian", key: "bagian", minWidth: "150px", align: "start" },
   { title: "Pabrik", key: "pabrik", width: "100px", align: "start" },
   { title: "Tgl. Masuk", key: "tglmasuk", width: "120px", align: "center" },
   { title: "Gaji Pokok", key: "gapok", width: "130px", align: "end" },
@@ -60,7 +60,7 @@ const exportExcelData = () => {
     columns: [
       { header: "Kode", key: "kode", width: 12, align: "center" },
       { header: "Nama Karyawan", key: "nama", width: 28 },
-      { header: "Bagian", key: "bagian", width: 16 },
+      { header: "Bagian", key: "bagian", width: 24 },
       { header: "Pabrik", key: "pabrik", width: 14 },
       { header: "Tgl. Masuk", key: "tglmasuk", width: 16 },
       { header: "Gaji Pokok", key: "gapok", width: 18, currency: true },

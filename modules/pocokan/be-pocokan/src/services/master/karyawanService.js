@@ -14,16 +14,18 @@ const generateMaxKode = async () => {
 const getAll = async () => {
   const [rows] = await db.query(
     `SELECT 
-       kar_kode     AS kode, 
-       kar_nama     AS nama, 
-       kar_bag_kode AS bagian, 
-       kar_pab_kode AS pabrik, 
-       DATE_FORMAT(kar_tglmasuk, '%Y-%m-%d') AS tglmasuk, 
-       kar_gapok    AS gapok, 
-       kar_rekening AS rekening, 
-       IF(kar_isaktif = 1, 'Aktif', 'Nonaktif') AS isaktif 
-     FROM tkaryawan 
-     ORDER BY kar_kode`
+       k.kar_kode     AS kode, 
+       k.kar_nama     AS nama, 
+       COALESCE(NULLIF(b.bag_nama, ''), k.kar_bag_kode) AS bagian,
+       k.kar_bag_kode AS bagian_kode,
+       k.kar_pab_kode AS pabrik, 
+       DATE_FORMAT(k.kar_tglmasuk, '%Y-%m-%d') AS tglmasuk, 
+       k.kar_gapok    AS gapok, 
+       k.kar_rekening AS rekening, 
+       IF(k.kar_isaktif = 1, 'Aktif', 'Nonaktif') AS isaktif 
+     FROM tkaryawan k
+     LEFT JOIN tbagian b ON b.bag_kode = k.kar_bag_kode
+     ORDER BY k.kar_kode`
   );
   return rows;
 };
