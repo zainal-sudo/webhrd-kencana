@@ -399,6 +399,18 @@ function menit(jam) {
     return parseInt(m[1], 10) * 60 + parseInt(m[2], 10)
 }
 
+/** Batas otorisasi lembur (cektanggal <= 2 bebas; > 2 wajib token). */
+export const cekOtorisasiLembur = async (req, res, next) => {
+    try {
+        const tanggal = String(req.query.tanggal || '').slice(0, 10)
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggal)) return error(res, 'Tanggal tidak valid', 400)
+        const selisih = await cekTanggal(tanggal)
+        success(res, { selisih, perluOtorisasi: selisih > 2 })
+    } catch (err) {
+        next(err)
+    }
+}
+
 /**
  * Simpan SPL (ufrmLembur.simpandata + cxButton1Click).
  * Body: { nomor?, tanggal, bagian, pabrik, jenis_kerja,
