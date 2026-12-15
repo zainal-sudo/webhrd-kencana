@@ -7,7 +7,11 @@ const source = readFileSync(new URL('../src/controllers/absensi/absensiControlle
 function fixture(hari) {
     const calls = []
     const scope = {
-        pool: { query: async (sql, params) => { calls.push({ sql, params: Array.from(params) }); return [[{ hari }]] } },
+        pool: { query: async (sql, params) => {
+            calls.push({ sql, params: params ? Array.from(params) : [] });
+            if (sql.includes('tliburbebas')) return [[]];
+            return [[{ hari }]];
+        } },
         success: (res, data) => { res.data = data },
         error: (res, message, status) => { Object.assign(res, { message, status }) },
     }
@@ -21,10 +25,12 @@ test('Absensi authorization excludes distinct tharilibur dates from elapsed-day 
     await f.check({ query: { tanggal: '2026-10-10' } }, res, err => { throw err })
     assert.equal(res.data.hari, 1)
     assert.equal(res.data.perluOtorisasi, false)
-    assert.match(f.calls[0].sql, /GREATEST\(0, DATEDIFF\(CURDATE\(\), \?\)/)
-    assert.match(f.calls[0].sql, /COUNT\(DISTINCT hl_tanggal\) FROM tharilibur/)
-    assert.match(f.calls[0].sql, /hl_tanggal > \? AND hl_tanggal <= CURDATE\(\)/)
-    assert.deepEqual(f.calls[0].params, ['2026-10-10', '2026-10-10'])
+    assert.match(f.calls[0].sql, /CREATE TABLE IF NOT EXISTS tliburbebas/)
+    assert.match(f.calls[1].sql, /SELECT 1 FROM tliburbebas WHERE lb_tanggal = \? LIMIT 1/)
+    assert.match(f.calls[2].sql, /GREATEST\(0, DATEDIFF\(CURDATE\(\), \?\)/)
+    assert.match(f.calls[2].sql, /COUNT\(DISTINCT hl_tanggal\) FROM tharilibur/)
+    assert.match(f.calls[2].sql, /hl_tanggal > \? AND hl_tanggal <= CURDATE\(\)/)
+    assert.deepEqual(f.calls[2].params, ['2026-10-10', '2026-10-10'])
     assert.match(source, /if \(\(await usiaOtorisasiAbsensi\(tanggal\)\) >= 2\)/)
 })
 
