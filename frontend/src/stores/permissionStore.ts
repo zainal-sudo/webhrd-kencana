@@ -105,6 +105,22 @@ export const usePermissionStore = defineStore("permission", {
           const hariLiburIndex = master.findIndex((m) => m.key === "frmHariLibur");
           master.splice(hariLiburIndex, 0, jadwal);
         }
+        // Hari Bebas Otorisasi: sub-master yang memakai hak yang sama dengan
+        // Master Hari Libur (tanpa baris tmenu tersendiri).
+        const hariLiburIdx = master.findIndex((m) => m.key === "frmHariLibur");
+        if (hariLiburIdx !== -1 && !master.some((m) => m.key === "frmHariBebasOtorisasi")) {
+          const hariLibur = master[hariLiburIdx];
+          master.splice(hariLiburIdx + 1, 0, {
+            key: "frmHariBebasOtorisasi",
+            label: "Hari Bebas Otorisasi",
+            icon: "event_available",
+            route: "/master/hari-bebas-otorisasi",
+            form: "frmHariLibur",
+            can_insert: hariLibur.can_insert,
+            can_edit: hariLibur.can_edit,
+            can_delete: hariLibur.can_delete,
+          });
+        }
       }
 
       // Kelompok laporan: Absensi Periode, Lembur Hari Libur, History Karyawan.

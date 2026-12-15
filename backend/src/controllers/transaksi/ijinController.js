@@ -113,9 +113,38 @@ export async function nomorBerikut(tanggal) {
     return `${prefix}${pad4(m + 1)}`
 }
 
-/** cektanggal Delphi: selisih hari kalender dikurangi hari libur diantaranya. */
+let liburBebasSiap = null
+
+/** Pastikan tabel tliburbebas ada (sekali per proses). */
+async function ensureLiburBebasTable() {
+    if (!liburBebasSiap) {
+        liburBebasSiap = pool
+            .query(`CREATE TABLE IF NOT EXISTS tliburbebas (
+                lb_tanggal DATE NOT NULL,
+                lb_keterangan VARCHAR(200) DEFAULT NULL,
+                lb_created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (lb_tanggal)
+            ) ENGINE=InnoDB DEFAULT CHARSET=latin1`)
+            .catch((err) => {
+                liburBebasSiap = null
+                throw err
+            })
+    }
+    return liburBebasSiap
+}
+
+/** True bila tanggal terdaftar pada tliburbebas (bebas otorisasi). */
+async function tanggalBebasOtorisasi(tanggal) {
+    const tgl = String(tanggal).slice(0, 10)
+    await ensureLiburBebasTable()
+    const [rows] = await pool.query('SELECT 1 FROM tliburbebas WHERE lb_tanggal = ? LIMIT 1', [tgl])
+    return rows.length > 0
+}
+
+/** cektanggal Delphi: selisih hari kalender dikurangi hari libur diantaranya. Jika tanggal ada di tliburbebas, selisih dianggap 0 (bebas otorisasi). */
 export async function cekTanggal(tanggal) {
     const tgl = String(tanggal).slice(0, 10)
+    if (await tanggalBebasOtorisasi(tgl)) return 0
     const [rows] = await pool.query(
         `SELECT DATEDIFF(NOW(), ?) - (SELECT COUNT(*) FROM tharilibur WHERE hl_tanggal BETWEEN ? AND NOW()) AS selisih`,
         [tgl, tgl]
@@ -132,6 +161,7 @@ async function cekLibur(tanggal) {
 
 async function hariKerjaIjin(tanggal) {
     const tgl = String(tanggal).slice(0, 10)
+    if (await tanggalBebasOtorisasi(tgl)) return 0
     const [[{ hariIni }]] = await pool.query("SELECT DATE_FORMAT(CURDATE(), '%Y-%m-%d') AS hariIni")
     const [libur] = await pool.query(
         "SELECT DISTINCT DATE_FORMAT(hl_tanggal, '%Y-%m-%d') AS tanggal FROM tharilibur WHERE hl_tanggal BETWEEN ? AND ?",

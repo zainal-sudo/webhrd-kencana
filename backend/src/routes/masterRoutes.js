@@ -6,6 +6,7 @@ import {
     pabrik,
     jadwal,
     hariLibur,
+    liburBebas,
     statusKaryawan,
     jenisIjin,
     pekerjaan,
@@ -105,6 +106,7 @@ crud('/departemen', departemen, 'frmDepartemen')
 crud('/pabrik', pabrik, 'frmPabrik')
 crud('/jadwal', jadwal, 'frmJadwal')
 crud('/hari-libur', hariLibur, 'frmHariLibur')
+crud('/hari-bebas-otorisasi', liburBebas, 'frmHariLibur')
 crud('/status-karyawan', statusKaryawan, 'frmKaryawan')
 crud('/jenis-ijin', jenisIjin, 'frmIjin')
 crud('/pekerjaan', pekerjaan, 'frmKaryawan')

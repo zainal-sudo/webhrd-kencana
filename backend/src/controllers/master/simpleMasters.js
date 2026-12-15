@@ -114,6 +114,56 @@ export const hariLibur = {
     },
 }
 
+/* -- Hari Bebas Otorisasi (tliburbebas) -------------------------------- */
+let liburBebasSiap = null
+async function ensureLiburBebasTable() {
+    if (!liburBebasSiap) {
+        liburBebasSiap = pool
+            .query(`CREATE TABLE IF NOT EXISTS tliburbebas (
+                lb_tanggal DATE NOT NULL,
+                lb_keterangan VARCHAR(200) DEFAULT NULL,
+                lb_created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (lb_tanggal)
+            ) ENGINE=InnoDB DEFAULT CHARSET=latin1`)
+            .catch((err) => {
+                liburBebasSiap = null
+                throw err
+            })
+    }
+    return liburBebasSiap
+}
+
+const liburBebasBase = makeMasterController({
+    table: 'tliburbebas',
+    key: 'lb_tanggal',
+    alias: {
+        lb_tanggal: 'Tanggal',
+        lb_keterangan: 'Keterangan',
+    },
+    order: 'ORDER BY lb_tanggal DESC',
+    required: ['lb_tanggal'],
+    label: 'Hari Bebas Otorisasi',
+    editable: true,
+})
+
+const denganEnsureLiburBebas = (handler) => async (req, res, next) => {
+    try {
+        await ensureLiburBebasTable()
+        return handler(req, res, next)
+    } catch (err) {
+        next(err)
+    }
+}
+
+export const liburBebas = {
+    list: denganEnsureLiburBebas(liburBebasBase.list),
+    options: denganEnsureLiburBebas(liburBebasBase.options),
+    getById: denganEnsureLiburBebas(liburBebasBase.getById),
+    create: denganEnsureLiburBebas(liburBebasBase.create),
+    update: denganEnsureLiburBebas(liburBebasBase.update),
+    remove: denganEnsureLiburBebas(liburBebasBase.remove),
+}
+
 /* -- Tabel referensi --------------------------------------------------- */
 /** Tabel ini tidak punya PRIMARY KEY auto - nomor dibuat manual oleh Delphi. */
 const keyGenId = (table, col) => async () => {
