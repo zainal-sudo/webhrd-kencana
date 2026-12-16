@@ -3,6 +3,7 @@ import { ref, reactive, computed, onMounted, watch } from "vue";
 import { useRoute } from "vue-router";
 import { useToast } from "vue-toastification";
 import BaseForm from "@/components/BaseForm.vue";
+import ColumnFilterPopup from "@/components/ColumnFilterPopup.vue";
 import MsIcon from "@/components/MsIcon.vue";
 import KaryawanLookupTable from "@/components/KaryawanLookupTable.vue";
 import { useKaryawanLookup } from "@/composables/useKaryawanLookup";
@@ -13,6 +14,7 @@ import FDate from "@/components/fields/FDate.vue";
 import FSelect from "@/components/fields/FSelect.vue";
 import { api as sourceApi, getErrorMessage } from "@/api/axios";
 import { useTransactionReset } from "@/composables/useTransactionReset";
+import { filterKey } from "@/utils/columnFilter";
 import { todaySql } from "@/utils/format";
 import type { LookupItem } from "@/types";
 
@@ -36,11 +38,15 @@ interface Baris {
   keterangan: string;
 }
 
+type SortKey = "nik" | "nama" | "jabatan" | "bagian" | "nilai" | "kriteria" | "keterangan";
+
 const BULAN = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
 
 function kriteriaDariNilai(v: string): string {
-  const n = parseFloat(v);
-  if (isNaN(n)) return "";
+  const s = String(v ?? "").trim();
+  if (!s) return "";
+  const n = Number(s.replace(",", "."));
+  if (!Number.isFinite(n)) return "";
   if (n >= 46) return "A";
   if (n >= 36) return "B";
   if (n >= 26) return "C";
@@ -75,6 +81,151 @@ const cariOpen = ref(false);
 const cariBaris = ref(-1);
 const cariLoading = ref(false);
 const kataCari = ref("");
+
+const GRID_COLS: { key: SortKey; label: string; width?: string }[] = [
+  { key: "nik", label: "NIK" },
+  { key: "nama", label: "Nama" },
+  { key: "jabatan", label: "Jabatan" },
+  { key: "bagian", label: "Bagian" },
+  { key: "nilai", label: "Nilai", width: "86px" },
+  { key: "kriteria", label: "Krit.", width: "74px" },
+  { key: "keterangan", label: "Keterangan" },
+];
+
+const filterSets = reactive<Record<string, string[]>>({});
+const openFilterKey = ref<SortKey | null>(null);
+const filterAnchor = ref<HTMLElement | null>(null);
+const sortKey = ref<SortKey | "">("");
+const sortDir = ref<"asc" | "desc">("asc");
+const activeRowIdx = ref<number | null>(null);
+const gridBodyRef = ref<HTMLTableSectionElement | null>(null);
+
+const adaFilterAktif = computed(
+  () => Object.keys(filterSets).length > 0 || !!sortKey.value
+);
+
+function isFilterActive(key: SortKey): boolean {
+  return (filterSets[key]?.length ?? 0) > 0;
+}
+
+function resetFilter() {
+  for (const k of Object.keys(filterSets)) delete filterSets[k];
+  openFilterKey.value = null;
+  filterAnchor.value = null;
+  sortKey.value = "";
+  sortDir.value = "asc";
+}
+
+function toggleSort(key: SortKey) {
+  if (sortKey.value !== key) {
+    sortKey.value = key;
+    sortDir.value = "asc";
+  } else if (sortDir.value === "asc") {
+    sortDir.value = "desc";
+  } else {
+    sortKey.value = "";
+    sortDir.value = "asc";
+  }
+}
+
+function sortIcon(key: SortKey): string {
+  if (sortKey.value !== key) return "unfold_more";
+  return sortDir.value === "asc" ? "arrow_upward" : "arrow_downward";
+}
+
+function toggleFilterPopup(key: SortKey, e: MouseEvent) {
+  if (openFilterKey.value === key) {
+    openFilterKey.value = null;
+    filterAnchor.value = null;
+    return;
+  }
+  filterAnchor.value = e.currentTarget as HTMLElement;
+  openFilterKey.value = key;
+}
+
+function applyColumnFilter(key: SortKey, values: string[]) {
+  if (!values.length) delete filterSets[key];
+  else filterSets[key] = values;
+  openFilterKey.value = null;
+  filterAnchor.value = null;
+}
+
+function cocokFilter(item: Baris, idx: number, excludeKey?: SortKey): boolean {
+  if (idx === activeRowIdx.value) return true;
+  for (const [k, selected] of Object.entries(filterSets)) {
+    if (k === excludeKey || !selected?.length) continue;
+    const raw = String(item[k as SortKey] ?? "").trim();
+    if (!selected.includes(filterKey(raw))) return false;
+  }
+  return true;
+}
+
+async function fetchDistinct(key: SortKey): Promise<(string | number | null)[]> {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (let i = 0; i < baris.value.length; i++) {
+    const item = baris.value[i];
+    if (!cocokFilter(item, i, key)) continue;
+    const raw = String(item[key] ?? "").trim();
+    if (!seen.has(raw)) {
+      seen.add(raw);
+      out.push(raw);
+    }
+  }
+  out.sort((a, b) => {
+    if (a === "" && b === "") return 0;
+    if (a === "") return 1;
+    if (b === "") return -1;
+    if (key === "nilai") {
+      const na = Number(a.replace(",", "."));
+      const nb = Number(b.replace(",", "."));
+      if (Number.isFinite(na) && Number.isFinite(nb)) return na - nb;
+    }
+    return a.localeCompare(b, "id", { numeric: true, sensitivity: "base" });
+  });
+  return out;
+}
+
+const barisTampil = computed(() => {
+  const rows = baris.value
+    .map((item, idx) => ({ item, idx }))
+    .filter(({ item, idx }) => cocokFilter(item, idx));
+
+  if (sortKey.value) {
+    const k = sortKey.value;
+    const dir = sortDir.value === "asc" ? 1 : -1;
+    rows.sort((a, b) => {
+      if (k === "nilai") {
+        const sa = String(a.item.nilai ?? "").trim();
+        const sb = String(b.item.nilai ?? "").trim();
+        const na = sa === "" ? NaN : Number(sa.replace(",", "."));
+        const nb = sb === "" ? NaN : Number(sb.replace(",", "."));
+        const aKosong = !Number.isFinite(na);
+        const bKosong = !Number.isFinite(nb);
+        if (aKosong && bKosong) return a.idx - b.idx;
+        if (aKosong) return 1;
+        if (bKosong) return -1;
+        return (na - nb) * dir;
+      }
+      const cmp = String(a.item[k] || "").localeCompare(String(b.item[k] || ""), "id", { numeric: true, sensitivity: "base" });
+      return cmp !== 0 ? cmp * dir : a.idx - b.idx;
+    });
+  }
+  return rows;
+});
+
+function pindahBaris(col: "nilai" | "keterangan", visibleIdx: number, delta: number) {
+  const targetIdx = visibleIdx + delta;
+  if (targetIdx < 0 || targetIdx >= barisTampil.value.length) return;
+  const el = gridBodyRef.value?.querySelector<HTMLInputElement>(
+    `input[data-grid-col="${col}"][data-visible-row="${targetIdx}"]`
+  );
+  if (el) {
+    el.focus();
+    el.select();
+  }
+}
+
 const resetState = useTransactionReset({ values, baris }, {
   isEdit: () => isEdit.value,
   blocked: () => memuat.value || memuatKaryawan.value || cariLoading.value || karyawanLookup.loading,
@@ -82,6 +233,8 @@ const resetState = useTransactionReset({ values, baris }, {
     cariOpen.value = false;
     cariBaris.value = -1;
     kataCari.value = "";
+    activeRowIdx.value = null;
+    resetFilter();
     karyawanLookup.clear();
   },
 });
@@ -160,10 +313,14 @@ async function muatKaryawanBtn() {
 }
 
 function tambahBaris() {
+  if (Object.keys(filterSets).length > 0) {
+    for (const k of Object.keys(filterSets)) delete filterSets[k];
+  }
   baris.value.push({ nik: "", nama: "", jabatan: "", departemen: "", bagian: "", nilai: "", kriteria: "", keterangan: "" });
 }
 
 function hapusBaris(i: number) {
+  activeRowIdx.value = null;
   if (baris.value.length <= 1) {
     baris.value[0] = { nik: "", nama: "", jabatan: "", departemen: "", bagian: "", nilai: "", kriteria: "", keterangan: "" };
     return;
@@ -208,10 +365,24 @@ async function simpan(): Promise<string> {
   const terisi = baris.value.filter((b) => String(b.nik || "").trim());
   if (!values.tanggal) throw new Error("Tanggal wajib diisi");
   if (!values.pabrik) throw new Error("Pabrik wajib dipilih");
-  if (!terisi.length) throw new Error("Minimal satu karyawan harus dinilai");
-  for (const b of terisi) {
-    if (b.nilai === "" || isNaN(parseFloat(b.nilai))) throw new Error(`Nilai ${b.nik} wajib diisi angka`);
-  }
+  if (!terisi.length) throw new Error("Minimal satu karyawan harus dimasukkan");
+
+  const detail = terisi.map((b) => {
+    const raw = String(b.nilai ?? "").trim();
+    let nilai: number | null = null;
+    if (raw !== "") {
+      const parsed = Number(raw.replace(",", "."));
+      if (!Number.isFinite(parsed)) throw new Error(`Nilai ${b.nik} harus berupa angka`);
+      nilai = parsed;
+    }
+    return {
+      nik: String(b.nik).trim(),
+      jabatan: b.jabatan || "",
+      bagian: b.bagian || "",
+      nilai,
+      keterangan: b.keterangan || "",
+    };
+  });
 
   const body: Record<string, any> = {
     tanggal: String(values.tanggal).slice(0, 10),
@@ -219,10 +390,7 @@ async function simpan(): Promise<string> {
     tahun: parseInt(String(values.tahun), 10),
     periode: Number(values.periode),
     periode2: Number(values.periode2),
-    detail: terisi.map((b) => ({
-      nik: String(b.nik).trim(), jabatan: b.jabatan || "", bagian: b.bagian || "",
-      nilai: parseFloat(b.nilai), keterangan: b.keterangan || "",
-    })),
+    detail,
   };
   if (isEdit.value) body.nomor = nomorEdit.value;
 
@@ -275,22 +443,42 @@ const cariInput = useDialogFocus(() => cariOpen.value);
           <div class="grid">
             <FText v-model="values.nomor" label="Nomor" disabled placeholder="Otomatis" />
             <FDate v-model="values.tanggal" label="Tanggal" required />
-            <FSelect v-model="values.pabrik" label="Pabrik" required :options="pabrikOptions" />
+            <FSelect v-model="values.pabrik" label="Pabrik" required searchable :options="pabrikOptions" />
             <FText v-model="values.tahun" label="Tahun" required type="number" />
             <FSelect
               v-model="values.periode"
               label="Periode Bulan Awal"
+              searchable
               :options="BULAN.map((b, i) => ({ label: `${i + 1} - ${b}`, value: i + 1 }))"
             />
             <FSelect
               v-model="values.periode2"
               label="Periode Bulan Akhir"
+              searchable
               :options="BULAN.map((b, i) => ({ label: `${i + 1} - ${b}`, value: i + 1 }))"
             />
           </div>
           <div class="aksi-row">
-            <button class="btn-mini" type="button" :disabled="memuatKaryawan" @click="muatKaryawanBtn">
-              {{ memuatKaryawan ? "Memuat..." : "Muat Karyawan Pabrik" }}
+            <button class="btn-mini btn-load" type="button" :disabled="memuatKaryawan" @click="muatKaryawanBtn">
+              <svg
+                class="load-svg"
+                :class="{ spinning: memuatKaryawan }"
+                viewBox="0 0 24 24"
+                width="15"
+                height="15"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                <path d="M3 3v5h5" />
+                <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+                <path d="M16 16h5v5" />
+              </svg>
+              <span>{{ memuatKaryawan ? "Memuat..." : "Muat Karyawan Pabrik" }}</span>
             </button>
           </div>
           <p class="note">Kriteria: ≥46 A, ≥36 B, ≥26 C, ≥16 D, &lt;16 E (dihitung otomatis dari nilai).</p>
@@ -300,24 +488,110 @@ const cariInput = useDialogFocus(() => cariOpen.value);
           <legend>Nilai Karyawan ({{ baris.filter((b) => b.nik).length }} orang)</legend>
           <table class="grid-tbl">
             <thead>
-              <tr><th style="width: 30px; text-align: center">No</th><th>NIK</th><th>Nama</th><th>Jabatan</th><th>Bagian</th><th style="width: 70px">Nilai</th><th style="width: 60px">Krit.</th><th>Keterangan</th><th style="width: 50px; text-align: center">Aksi</th></tr>
+              <tr>
+                <th class="ctr-th" style="width: 34px">No</th>
+                <th
+                  v-for="col in GRID_COLS"
+                  :key="col.key"
+                  class="sortable"
+                  :class="{ sorted: sortKey === col.key }"
+                  :style="col.width ? { width: col.width } : undefined"
+                  title="Klik untuk mengurutkan"
+                  @click="toggleSort(col.key)"
+                >
+                  <div class="th-content">
+                    <span class="th-label">{{ col.label }}</span>
+                    <span class="th-controls">
+                      <MsIcon :name="sortIcon(col.key)" :size="13" className="th-sort" />
+                      <button
+                        class="th-filter"
+                        type="button"
+                        :class="{ active: isFilterActive(col.key) || openFilterKey === col.key }"
+                        :title="`Filter ${col.label}`"
+                        :aria-label="`Filter ${col.label}`"
+                        @click.stop="toggleFilterPopup(col.key, $event)"
+                      >
+                        <MsIcon :name="isFilterActive(col.key) ? 'filter_alt' : 'filter_list'" :size="13" />
+                        <span v-if="isFilterActive(col.key)" class="filter-dot"></span>
+                      </button>
+                    </span>
+                  </div>
+                  <ColumnFilterPopup
+                    v-if="openFilterKey === col.key && filterAnchor"
+                    :anchor="filterAnchor"
+                    :col-label="col.label"
+                    combine-blank-values
+                    :selected="filterSets[col.key] || []"
+                    :fetch-values="() => fetchDistinct(col.key)"
+                    @apply="(vals) => applyColumnFilter(col.key, vals)"
+                    @close="openFilterKey = null"
+                    @click.stop
+                  />
+                </th>
+                <th class="ctr-th" style="width: 50px">Aksi</th>
+              </tr>
             </thead>
-            <tbody>
-              <tr v-for="(b, i) in baris" :key="i">
-                <td class="ctr">{{ i + 1 }}</td>
-                <td><div class="nik-sel"><input v-model="b.nik" placeholder="NIK" /><button class="btn-mini" type="button" title="Cari karyawan" aria-label="Cari karyawan" @click="bukaCari(i)"><MsIcon name="search" :size="18" /></button></div></td>
-                <td><input v-model="b.nama" placeholder="Nama" /></td>
-                <td><input v-model="b.jabatan" placeholder="Jabatan" /></td>
-                <td><input v-model="b.bagian" placeholder="Bagian" /></td>
-                <td><input v-model="b.nilai" placeholder="0" @input="onNilai(i)" /></td>
-                <td class="ctr"><b>{{ b.kriteria }}</b></td>
-                <td><input v-model="b.keterangan" placeholder="Keterangan" /></td>
-                <td class="ctr"><button class="btn-mini del" type="button" title="Hapus baris" aria-label="Hapus baris" @click="hapusBaris(i)"><MsIcon name="close" :size="20" /></button></td>
+            <tbody ref="gridBodyRef">
+              <tr v-if="!barisTampil.length">
+                <td colspan="9" class="empty-grid">Tidak ada baris yang cocok dengan filter.</td>
+              </tr>
+              <tr v-for="(row, visIdx) in barisTampil" :key="row.idx">
+                <td class="ctr">{{ visIdx + 1 }}</td>
+                <td>
+                  <div class="nik-sel">
+                    <input v-model="row.item.nik" placeholder="NIK" />
+                    <button class="btn-nik-cari" type="button" title="Cari karyawan" aria-label="Cari karyawan" @click="bukaCari(row.idx)">
+                      <svg class="cari-svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="11" cy="11" r="7" />
+                        <path d="m20 20-3.5-3.5" />
+                      </svg>
+                    </button>
+                  </div>
+                </td>
+                <td><input v-model="row.item.nama" placeholder="Nama" /></td>
+                <td><input v-model="row.item.jabatan" placeholder="Jabatan" /></td>
+                <td><input v-model="row.item.bagian" placeholder="Bagian" /></td>
+                <td>
+                  <input
+                    v-model="row.item.nilai"
+                    placeholder="0"
+                    data-grid-col="nilai"
+                    :data-visible-row="visIdx"
+                    @input="onNilai(row.idx)"
+                    @focus="activeRowIdx = row.idx"
+                    @blur="activeRowIdx = activeRowIdx === row.idx ? null : activeRowIdx"
+                    @keydown.enter.exact.prevent="pindahBaris('nilai', visIdx, 1)"
+                    @keydown.shift.enter.prevent="pindahBaris('nilai', visIdx, -1)"
+                    @keydown.down.prevent="pindahBaris('nilai', visIdx, 1)"
+                    @keydown.up.prevent="pindahBaris('nilai', visIdx, -1)"
+                  />
+                </td>
+                <td class="ctr"><b>{{ row.item.kriteria }}</b></td>
+                <td>
+                  <input
+                    v-model="row.item.keterangan"
+                    placeholder="Keterangan"
+                    data-grid-col="keterangan"
+                    :data-visible-row="visIdx"
+                    @focus="activeRowIdx = row.idx"
+                    @blur="activeRowIdx = activeRowIdx === row.idx ? null : activeRowIdx"
+                    @keydown.enter.exact.prevent="pindahBaris('keterangan', visIdx, 1)"
+                    @keydown.shift.enter.prevent="pindahBaris('keterangan', visIdx, -1)"
+                    @keydown.down.prevent="pindahBaris('keterangan', visIdx, 1)"
+                    @keydown.up.prevent="pindahBaris('keterangan', visIdx, -1)"
+                  />
+                </td>
+                <td class="ctr"><button class="btn-mini del" type="button" title="Hapus baris" aria-label="Hapus baris" @click="hapusBaris(row.idx)"><MsIcon name="close" :size="20" /></button></td>
               </tr>
             </tbody>
           </table>
           <div class="aksi-row">
             <button class="btn-mini" type="button" @click="tambahBaris">+ Tambah baris</button>
+            <button v-if="adaFilterAktif" class="btn-mini" type="button" @click="resetFilter">Reset Filter / Sort</button>
+            <span class="gf-info">
+              <template v-if="adaFilterAktif">Tampil {{ barisTampil.length }} / {{ baris.length }} baris · </template>
+              Keyboard: <b>Enter / ↓</b> baris berikutnya, <b>Shift+Enter / ↑</b> baris sebelumnya
+            </span>
           </div>
         </fieldset>
       </template>
@@ -350,17 +624,45 @@ const cariInput = useDialogFocus(() => cariOpen.value);
 .note { font-size: 12px; color: #7a5b16; margin: 8px 0 0; }
 .aksi-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 .btn-mini { height: 26px; padding: 0 10px; border: 1px solid var(--ds-border, #b0b8c4); background: #fff; font-family: "Plus Jakarta Sans", sans-serif; font-size: 11px; font-weight: 700; cursor: pointer; color: var(--ds-on-surface, #1b2d4a); }
+.btn-mini.btn-load { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 8px; transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.12s ease, box-shadow 0.18s ease; }
+.btn-mini.btn-load:hover:not(:disabled) { background: #f2f5fb; border-color: var(--ds-primary-200, #9aaad0); color: var(--ds-primary, #3b5998); box-shadow: 0 0 0 3px rgb(59 89 152 / 7%), 0 2px 10px rgb(59 89 152 / 6%); }
+.btn-mini.btn-load:active:not(:disabled) { transform: translateY(1px) scale(0.98); background: var(--ds-primary-100, #d8e2f3); box-shadow: none; }
+.load-svg { flex-shrink: 0; transition: transform 0.45s cubic-bezier(0.34, 1.56, 0.64, 1); }
+.btn-mini.btn-load:hover:not(:disabled) .load-svg { transform: rotate(180deg); }
+.btn-mini.btn-load:active:not(:disabled) .load-svg { transform: rotate(220deg) scale(0.92); }
+.load-svg.spinning { animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
 .btn-mini.primary { background: var(--ds-primary, #3b5998); border-color: var(--ds-primary-dark, #2c4472); color: #fff; }
 .btn-mini.del { color: #dc2626; }
 .btn-mini:disabled { opacity: 0.6; cursor: not-allowed; }
 .loading { padding: 24px; text-align: center; font-size: 12px; color: #6b7a90; }
 table.grid-tbl { width: 100%; border-collapse: collapse; font-size: 11px; }
-table.grid-tbl th { background: var(--ds-surface-variant, #e0e4ea); border: 1px solid var(--ds-border, #b0b8c4); padding: 5px 6px; text-align: left; font-weight: 800; }
+table.grid-tbl th { background: var(--ds-surface-variant, #e0e4ea); color: var(--ds-on-surface, #1b2d4a); border: 1px solid var(--ds-border, #b0b8c4); padding: 5px 6px; text-align: left; font-weight: 800; white-space: nowrap; }
+table.grid-tbl th.ctr-th { text-align: center; }
+table.grid-tbl th.sortable { cursor: pointer; user-select: none; transition: background-color 0.12s ease; }
+table.grid-tbl th.sortable:hover { background: var(--ds-primary-50, #e8edf5); color: var(--ds-primary, #3b5998); }
+table.grid-tbl th.sorted { background: var(--ds-primary-50, #e8edf5); color: var(--ds-primary, #3b5998); }
+.th-content { display: flex; align-items: center; gap: 6px; }
+.th-label { flex: 1; text-align: inherit; }
+.th-controls { display: inline-flex; align-items: center; justify-content: flex-end; flex-shrink: 0; gap: 2px; margin-left: auto; }
+.th-sort { opacity: 0.55; }
+th.sorted .th-sort { opacity: 1; color: var(--ds-primary, #3b5998); }
+.th-filter { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border: none; background: transparent; color: #5a6a7e; cursor: pointer; position: relative; border-radius: 3px; }
+.th-filter:hover { background: rgb(59 89 152 / 12%); color: var(--ds-primary, #3b5998); }
+.th-filter.active { color: var(--ds-primary, #3b5998); }
+.th-filter .filter-dot { position: absolute; top: 1px; right: 1px; width: 6px; height: 6px; border-radius: 50%; background: #e8871e; }
 table.grid-tbl td { border: 1px solid #d5dbe3; padding: 2px; }
 table.grid-tbl td.ctr { text-align: center; }
+table.grid-tbl td.empty-grid { text-align: center; color: #6b7a90; padding: 14px; font-style: italic; }
 table.grid-tbl input { width: 100%; border: 1px solid transparent; padding: 4px 6px; font-size: 11px; font-family: "Plus Jakarta Sans", sans-serif; }
-table.grid-tbl input:focus { border-color: var(--ds-primary, #3b5998); outline: none; }
-.nik-sel { display: flex; gap: 2px; }
+table.grid-tbl input:focus { border-color: var(--ds-primary, #3b5998); outline: none; background: var(--ds-primary-50, #eef3fb); }
+.gf-info { margin-left: auto; font-size: 11px; color: #5a6a7e; }
+.nik-sel { display: flex; align-items: center; gap: 3px; }
+.btn-nik-cari { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 26px; height: 26px; padding: 0; border: 1px solid var(--ds-border-light, #c4cad3); border-radius: 6px; background: #fff; color: #5a6a7e; cursor: pointer; transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.12s ease, box-shadow 0.16s ease; }
+.btn-nik-cari:hover { background: #f2f5fb; border-color: var(--ds-primary-200, #9aaad0); color: var(--ds-primary, #3b5998); box-shadow: 0 0 0 3px rgb(59 89 152 / 7%), 0 2px 8px rgb(59 89 152 / 6%); }
+.btn-nik-cari:active { transform: scale(0.92); background: var(--ds-primary-100, #d8e2f3); box-shadow: none; }
+.cari-svg { transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1); }
+.btn-nik-cari:hover .cari-svg { transform: scale(1.12) rotate(-8deg); }
 .dlg-head { display: flex; justify-content: space-between; align-items: center; font-size: 13px; font-weight: 800; padding: 8px 12px; background: var(--ds-surface-variant, #e0e4ea); }
 .dlg-body { background: #fff; padding: 12px 14px; }
 .cari-bar { display: flex; gap: 6px; margin-bottom: 10px; }

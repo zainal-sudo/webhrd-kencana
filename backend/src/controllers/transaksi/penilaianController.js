@@ -31,15 +31,26 @@ import { sendPenilaianExcel } from '../../helpers/penilaianExcel.js'
  *   versi web memetakan jabatan/bagian/departemen dengan benar.
  */
 
-/** Kriteria dari nilai â€” cerminan clNilaiPropertiesEditValueChanged. */
+/** Kriteria dari nilai — cerminan clNilaiPropertiesEditValueChanged. */
 export function kriteriaDariNilai(nilai) {
-    const v = parseFloat(nilai)
-    if (isNaN(v)) return ''
+    if (nilai === null || nilai === undefined || String(nilai).trim() === '') return ''
+    const v = Number(String(nilai).trim().replace(',', '.'))
+    if (!Number.isFinite(v)) return ''
     if (v >= 46) return 'A'
     if (v >= 36) return 'B'
     if (v >= 26) return 'C'
     if (v >= 16) return 'D'
     return 'E'
+}
+
+/** Parse nilai opsional: kosong/null -> { ok: true, nilai: null }; non-angka -> { ok: false }. */
+export function parseNilaiOpsional(raw) {
+    if (raw === null || raw === undefined) return { ok: true, nilai: null }
+    const s = String(raw).trim()
+    if (s === '') return { ok: true, nilai: null }
+    const v = Number(s.replace(',', '.'))
+    if (!Number.isFinite(v)) return { ok: false, nilai: null }
+    return { ok: true, nilai: v }
 }
 
 /** Kolom browse header â€” mengikuti `ufrmBrowsePenilaian3Bulan.btnRefreshClick`. */
@@ -350,18 +361,18 @@ export const savePenilaian = async (req, res, next) => {
             if (!nik) continue
             if (lihat.has(nik)) return error(res, `Karyawan ${nik} dimasukkan dua kali`, 400)
             lihat.add(nik)
-            const nilai = parseFloat(r?.nilai ?? '')
-            if (isNaN(nilai)) return error(res, `Nilai ${nik} wajib diisi angka`, 400)
+            const parsed = parseNilaiOpsional(r?.nilai)
+            if (!parsed.ok) return error(res, `Nilai ${nik} harus berupa angka`, 400)
             detail.push({
                 nik,
                 jabatan: String(r?.jabatan || ''),
                 bagian: String(r?.bagian || ''),
-                nilai,
-                kriteria: kriteriaDariNilai(nilai),
+                nilai: parsed.nilai,
+                kriteria: kriteriaDariNilai(parsed.nilai),
                 keterangan: String(r?.keterangan || ''),
             })
         }
-        if (detail.length === 0) return error(res, 'Minimal satu karyawan harus dinilai', 400)
+        if (detail.length === 0) return error(res, 'Minimal satu karyawan harus dimasukkan', 400)
 
         for (const d of detail) {
             const [k] = await pool.query(
