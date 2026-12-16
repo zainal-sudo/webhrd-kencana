@@ -93,6 +93,22 @@ export const MASTER_DEFS: Record<string, MasterDef> = {
     ],
   },
 
+  liburBebas: {
+    title: "Hari Bebas Otorisasi",
+    endpoint: "/master/hari-bebas-otorisasi",
+    listPath: "/master/hari-bebas-otorisasi",
+    formPath: "/master/hari-bebas-otorisasi/form",
+    primaryKey: "Tanggal",
+    columns: [
+      { key: "Tanggal", label: "Tanggal", type: "date", width: "120px" },
+      { key: "Keterangan", label: "Keterangan / Alasan" },
+    ],
+    fields: [
+      { key: "lb_tanggal", label: "Tanggal", type: "date", required: true, isKey: true },
+      { key: "lb_keterangan", label: "Keterangan / Alasan", span: 2, placeholder: "mis. kendala sistem, server down" },
+    ],
+  },
+
   jadwal: {
     title: "Jadwal / Shift",
     endpoint: "/master/jadwal",

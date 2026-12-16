@@ -16,7 +16,7 @@ import FSelect from "@/components/fields/FSelect.vue";
 import { api as sourceApi, getErrorMessage } from "@/api/axios";
 import { useTransactionReset } from "@/composables/useTransactionReset";
 import { todaySql } from "@/utils/format";
-import { normJam, selisihHari, assertClockTime } from "@/utils/jam";
+import { normJam, assertClockTime } from "@/utils/jam";
 import type { LookupItem } from "@/types";
 
 /**
@@ -75,8 +75,16 @@ const jabatanOptions = ref<{ label: string; value: string | number }[]>([]);
 const departemenOptions = ref<{ label: string; value: string | number }[]>([]);
 const bagianOptions = ref<string[]>([]);
 
-const perluOtorisasi = computed(() => selisihHari(values.tanggal) > 2);
+const selisih = ref(0);
+const perluOtorisasi = computed(() => selisih.value > 2);
 const otorisasiToken = ref("");
+
+async function muatOtorisasi() {
+  const tanggal = String(values.tanggal || "");
+  if (!tanggal) { selisih.value = 0; return; }
+  const { data } = await sourceApi.get("/transaksi/lembur/cek-otorisasi", { params: { tanggal } });
+  if (tanggal === String(values.tanggal || "")) selisih.value = Number(data.data?.selisih || 0);
+}
 
 function otorisasiOke(payload: { token: string; pemberi: string }) {
   otorisasiToken.value = payload.token;
@@ -95,6 +103,7 @@ const resetState = useTransactionReset({ values, baris, allDep, allJab, allBag, 
     kataCari.value = "";
     karyawanLookup.clear();
     otorisasiToken.value = "";
+    selisih.value = 0;
   },
 });
 const api = resetState.trackApi(sourceApi);
@@ -377,8 +386,12 @@ watch(
   () => values.tanggal,
   () => {
     otorisasiToken.value = "";
+    selisih.value = 0;
     if (!isEdit.value) muatNomor();
-  }
+    if (!resetState.restoring.value)
+      muatOtorisasi().catch((e) => toast.error(getErrorMessage(e, "Gagal memeriksa batas otorisasi lembur")));
+  },
+  { immediate: true }
 );
 
 watch(
@@ -463,6 +476,7 @@ const cariInput = useDialogFocus(() => cariOpen.value);
           v-if="perluOtorisasi"
           modul="lembur"
           :tanggal="String(values.tanggal || '')"
+          :hari-tanpa-libur="selisih"
           @verified="otorisasiOke"
         />
       </template>

@@ -283,13 +283,43 @@ export function selisihHari(tanggal) {
     return Math.round((b - a) / 86400000)
 }
 
-/** Usia tanggal: hari setelah tanggal input sampai hari ini, tanpa tharilibur. */
+let liburBebasSiap = null
+
+/** Pastikan tabel tliburbebas ada (sekali per proses). */
+async function ensureLiburBebasTable() {
+    if (!liburBebasSiap) {
+        liburBebasSiap = pool
+            .query(`CREATE TABLE IF NOT EXISTS tliburbebas (
+                lb_tanggal DATE NOT NULL,
+                lb_keterangan VARCHAR(200) DEFAULT NULL,
+                lb_created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (lb_tanggal)
+            ) ENGINE=InnoDB DEFAULT CHARSET=latin1`)
+            .catch((err) => {
+                liburBebasSiap = null
+                throw err
+            })
+    }
+    return liburBebasSiap
+}
+
+/** True bila tanggal terdaftar pada tliburbebas (bebas otorisasi). */
+async function tanggalBebasOtorisasi(tanggal) {
+    const tgl = String(tanggal).slice(0, 10)
+    await ensureLiburBebasTable()
+    const [rows] = await pool.query('SELECT 1 FROM tliburbebas WHERE lb_tanggal = ? LIMIT 1', [tgl])
+    return rows.length > 0
+}
+
+/** Usia tanggal: hari setelah tanggal input sampai hari ini, tanpa tharilibur. Jika tanggal ada di tliburbebas, dianggap 0 (bebas otorisasi). */
 export async function usiaOtorisasiAbsensi(tanggal) {
+    const tgl = String(tanggal).slice(0, 10)
+    if (await tanggalBebasOtorisasi(tgl)) return 0
     const [rows] = await pool.query(
         `SELECT GREATEST(0, DATEDIFF(CURDATE(), ?) -
             (SELECT COUNT(DISTINCT hl_tanggal) FROM tharilibur
              WHERE hl_tanggal > ? AND hl_tanggal <= CURDATE())) AS hari`,
-        [tanggal, tanggal]
+        [tgl, tgl]
     )
     return Number(rows[0].hari)
 }

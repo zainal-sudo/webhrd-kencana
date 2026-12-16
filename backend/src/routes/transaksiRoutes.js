@@ -53,6 +53,7 @@ import {
     getDepartemenOptions,
     getBagianOptions,
     cekAbsensi,
+    cekOtorisasiLembur,
     saveLembur,
     deleteLembur,
 } from '../controllers/transaksi/lemburController.js'
@@ -212,6 +213,7 @@ r.get('/lembur/bagian-options', wajibHak('frmLembur'), getBagianOptions)
 r.get('/lembur/detail', wajibHak('frmLembur'), getLemburDetail)
 r.get('/lembur/form', wajibHak('frmLembur'), getLembur)
 r.post('/lembur/cek-absensi', wajibHak('frmLembur'), cekAbsensi)
+r.get('/lembur/cek-otorisasi', wajibHak('frmLembur'), cekOtorisasiLembur)
 r.post('/lembur', wajibHak('frmLembur', 'insert'), saveLembur)
 r.put('/lembur', wajibHak('frmLembur', 'edit'), saveLembur)
 r.delete('/lembur/:nomor', wajibHak('frmLembur', 'delete'), deleteLembur)
