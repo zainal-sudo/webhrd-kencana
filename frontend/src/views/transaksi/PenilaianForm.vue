@@ -214,15 +214,54 @@ const barisTampil = computed(() => {
   return rows;
 });
 
-function pindahBaris(col: "nilai" | "keterangan", visibleIdx: number, delta: number) {
-  const targetIdx = visibleIdx + delta;
-  if (targetIdx < 0 || targetIdx >= barisTampil.value.length) return;
+let editingInput: HTMLInputElement | null = null;
+
+function fokusSel(col: "nilai" | "keterangan", visibleIdx: number) {
+  if (visibleIdx < 0 || visibleIdx >= barisTampil.value.length) return;
   const el = gridBodyRef.value?.querySelector<HTMLInputElement>(
-    `input[data-grid-col="${col}"][data-visible-row="${targetIdx}"]`
+    `input[data-grid-col="${col}"][data-visible-row="${visibleIdx}"]`
   );
   if (el) {
+    editingInput = null;
     el.focus();
     el.select();
+  }
+}
+
+function onGridBlur(rowIdx: number, e: FocusEvent) {
+  if (activeRowIdx.value === rowIdx) activeRowIdx.value = null;
+  if (editingInput === e.currentTarget) editingInput = null;
+}
+
+function onGridKeydown(col: "nilai" | "keterangan", visibleIdx: number, e: KeyboardEvent) {
+  if (e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
+  const input = e.currentTarget as HTMLInputElement;
+  if (e.key === "F2") {
+    e.preventDefault();
+    editingInput = input;
+    return;
+  }
+  if (e.key === "Escape" && editingInput === input) {
+    e.preventDefault();
+    editingInput = null;
+    input.select();
+    return;
+  }
+  if (e.key === "Enter") {
+    e.preventDefault();
+    fokusSel(col, visibleIdx + (e.shiftKey ? -1 : 1));
+    return;
+  }
+  if (e.shiftKey || editingInput === input) return;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    fokusSel(col, visibleIdx + (e.key === "ArrowDown" ? 1 : -1));
+  } else if (e.key === "ArrowRight" && col === "nilai") {
+    e.preventDefault();
+    fokusSel("keterangan", visibleIdx);
+  } else if (e.key === "ArrowLeft" && col === "keterangan") {
+    e.preventDefault();
+    fokusSel("nilai", visibleIdx);
   }
 }
 
@@ -234,6 +273,7 @@ const resetState = useTransactionReset({ values, baris }, {
     cariBaris.value = -1;
     kataCari.value = "";
     activeRowIdx.value = null;
+    editingInput = null;
     resetFilter();
     karyawanLookup.clear();
   },
@@ -559,11 +599,8 @@ const cariInput = useDialogFocus(() => cariOpen.value);
                     :data-visible-row="visIdx"
                     @input="onNilai(row.idx)"
                     @focus="activeRowIdx = row.idx"
-                    @blur="activeRowIdx = activeRowIdx === row.idx ? null : activeRowIdx"
-                    @keydown.enter.exact.prevent="pindahBaris('nilai', visIdx, 1)"
-                    @keydown.shift.enter.prevent="pindahBaris('nilai', visIdx, -1)"
-                    @keydown.down.prevent="pindahBaris('nilai', visIdx, 1)"
-                    @keydown.up.prevent="pindahBaris('nilai', visIdx, -1)"
+                    @blur="onGridBlur(row.idx, $event)"
+                    @keydown="onGridKeydown('nilai', visIdx, $event)"
                   />
                 </td>
                 <td class="ctr"><b>{{ row.item.kriteria }}</b></td>
@@ -574,11 +611,8 @@ const cariInput = useDialogFocus(() => cariOpen.value);
                     data-grid-col="keterangan"
                     :data-visible-row="visIdx"
                     @focus="activeRowIdx = row.idx"
-                    @blur="activeRowIdx = activeRowIdx === row.idx ? null : activeRowIdx"
-                    @keydown.enter.exact.prevent="pindahBaris('keterangan', visIdx, 1)"
-                    @keydown.shift.enter.prevent="pindahBaris('keterangan', visIdx, -1)"
-                    @keydown.down.prevent="pindahBaris('keterangan', visIdx, 1)"
-                    @keydown.up.prevent="pindahBaris('keterangan', visIdx, -1)"
+                    @blur="onGridBlur(row.idx, $event)"
+                    @keydown="onGridKeydown('keterangan', visIdx, $event)"
                   />
                 </td>
                 <td class="ctr"><button class="btn-mini del" type="button" title="Hapus baris" aria-label="Hapus baris" @click="hapusBaris(row.idx)"><MsIcon name="close" :size="20" /></button></td>
@@ -590,7 +624,7 @@ const cariInput = useDialogFocus(() => cariOpen.value);
             <button v-if="adaFilterAktif" class="btn-mini" type="button" @click="resetFilter">Reset Filter / Sort</button>
             <span class="gf-info">
               <template v-if="adaFilterAktif">Tampil {{ barisTampil.length }} / {{ baris.length }} baris · </template>
-              Keyboard: <b>Enter / ↓</b> baris berikutnya, <b>Shift+Enter / ↑</b> baris sebelumnya
+              Keyboard: <b>Enter / ↓</b> baris berikutnya, <b>Shift+Enter / ↑</b> baris sebelumnya, <b>← / →</b> Nilai ↔ Keterangan, <b>F2</b> edit teks
             </span>
           </div>
         </fieldset>
