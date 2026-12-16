@@ -126,6 +126,7 @@ export const getPenilaianList = async (req, res, next) => {
                         h.pb_nomor AS Nomor, h.pb_tanggal AS Tanggal,
                         h.pb_tahun AS Tahun, h.pb_periode AS Periode, h.pb_periode2 AS Periode2,
                         d.pbd_nik AS Nik, k.kar_nama AS Nama,
+                        COALESCE(NULLIF(dep.dep_nama, ''), NULLIF(k.kar_dep_kode, ''), '') AS Departemen,
                         COALESCE(NULLIF(j.jab_nama, ''), NULLIF(k.kar_jab_kode, ''), NULLIF(d.pbd_jab_kode, ''), '') AS Jabatan,
                         COALESCE(NULLIF(k.kar_bagian, ''), NULLIF(d.pbd_bagian, ''), '') AS Bagian,
                         d.pbd_nilai AS Nilai, d.pbd_kriteria AS Kriteria, d.pbd_keterangan AS Keterangan
@@ -134,6 +135,7 @@ export const getPenilaianList = async (req, res, next) => {
                  LEFT JOIN tpabrik p ON p.pab_kode = h.pb_pab_kode
                  LEFT JOIN tkaryawan k ON k.kar_Nik = d.pbd_nik
                  LEFT JOIN tjabatan j ON j.jab_kode = k.kar_jab_kode
+                 LEFT JOIN tdepartemen dep ON dep.dep_kode = k.kar_dep_kode
                  ${where}
                  ORDER BY h.pb_pab_kode ASC, h.pb_tanggal ASC, h.pb_nomor ASC, d.pbd_nik ASC
                  LIMIT 100000`,

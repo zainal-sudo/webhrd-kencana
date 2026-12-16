@@ -1,7 +1,7 @@
 import ExcelJS from 'exceljs'
 import { formatTanggal } from './tanggal.js'
 
-const ID_HEADERS = ['NIK', 'Nama', 'Jabatan', 'Bagian']
+const ID_HEADERS = ['NIK', 'Nama', 'Pabrik', 'Departemen', 'Jabatan', 'Bagian']
 const QUARTERS = ['Penilaian Q1', 'Penilaian Q2', 'Penilaian Q3', 'Penilaian Q4']
 const EVAL_HEADERS = ['Nomor', 'Tanggal', 'Tahun', 'Periode Bl', 'Periode s/d', 'Nilai', 'Kriteria', 'Keterangan']
 
@@ -85,7 +85,7 @@ function populateSheet(ws, employees) {
     }
 
     for (const emp of employees) {
-        const values = [emp.nik, emp.nama, emp.jabatan, emp.bagian]
+        const values = [emp.nik, emp.nama, emp.pabrik, emp.departemen, emp.jabatan, emp.bagian]
         for (let i = 0; i < QUARTERS.length; i++) {
             const it = emp.quarters[i]
             if (!it) {
@@ -116,7 +116,7 @@ function populateSheet(ws, employees) {
     ws.views = [{ state: 'frozen', xSplit: 2, ySplit: 2 }]
 }
 
-/** Bangun workbook penilaian 3 bulanan: 1 sheet per pabrik, 1 baris per karyawan, 4 blok kuartal (Q1–Q4). */
+/** Bangun workbook penilaian 3 bulanan: sheet SEMUA di depan + 1 sheet per pabrik, 1 baris per karyawan, 4 blok kuartal (Q1–Q4). */
 export function buildPenilaianWorkbook(rows) {
     const wb = new ExcelJS.Workbook()
     wb.creator = 'Web HRD Kencana'
@@ -136,6 +136,8 @@ export function buildPenilaianWorkbook(rows) {
             emp = {
                 nik,
                 nama: String(r.Nama || '').trim(),
+                pabrik: pabKode,
+                departemen: String(r.Departemen || '').trim(),
                 jabatan: String(r.Jabatan || '').trim(),
                 bagian: String(r.Bagian || '').trim(),
                 quarters: [null, null, null, null],
@@ -143,6 +145,7 @@ export function buildPenilaianWorkbook(rows) {
             pab.employees.set(nik, emp)
         } else {
             if (r.Nama) emp.nama = String(r.Nama).trim()
+            if (r.Departemen) emp.departemen = String(r.Departemen).trim()
             if (r.Jabatan) emp.jabatan = String(r.Jabatan).trim()
             if (r.Bagian) emp.bagian = String(r.Bagian).trim()
         }
@@ -167,12 +170,22 @@ export function buildPenilaianWorkbook(rows) {
         return wb
     }
 
+    const pabrikSheets = []
+    const allEmployees = []
     for (const pab of byPabrik.values()) {
         const employees = [...pab.employees.values()].sort((a, b) =>
             a.bagian.localeCompare(b.bagian, 'id') ||
             a.nama.localeCompare(b.nama, 'id') ||
             a.nik.localeCompare(b.nik, 'id')
         )
+        pabrikSheets.push({ pab, employees })
+        allEmployees.push(...employees)
+    }
+
+    usedNames.add('semua')
+    populateSheet(wb.addWorksheet('SEMUA'), allEmployees)
+
+    for (const { pab, employees } of pabrikSheets) {
         const ws = wb.addWorksheet(makeSheetName(pab.kode, pab.nama, usedNames))
         populateSheet(ws, employees)
     }
