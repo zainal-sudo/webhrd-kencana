@@ -2,7 +2,7 @@
 import { ref, computed } from "vue";
 import { useToast } from "vue-toastification";
 import FText from "@/components/fields/FText.vue";
-import FSelect from "@/components/fields/FSelect.vue";
+
 import CopyCodeButton from "@/components/CopyCodeButton.vue";
 import { api, getErrorMessage } from "@/api/axios";
 import { useAuthStore } from "@/stores/authStore";
@@ -26,15 +26,15 @@ const MODUL_OPTIONS = [
 
 const pilihan = computed(() => MODUL_OPTIONS.filter((m) => auth.can(m.form, "edit")));
 
-const modul = ref("");
+
 const tantangan = ref("");
 const memproses = ref(false);
-const draft = useDraftSnapshot(() => ({ modul: modul.value, tantangan: tantangan.value }), { busy: () => memproses.value });
-const hasil = ref<{ respons: string; pemberi: string; modul: string } | null>(null);
+const draft = useDraftSnapshot(() => ({ tantangan: tantangan.value }), { busy: () => memproses.value });
+const hasil = ref<{ respons: string; pemberi: string } | null>(null);
 
 async function generate() {
   hasil.value = null;
-  if (!modul.value) {
+  if (false) {
     toast.error("Pilih modul terlebih dahulu");
     return;
   }
@@ -46,13 +46,13 @@ async function generate() {
   const finishDraftSave = draft.beginSave();
   try {
     const { data } = await api.post("/otorisasi/generasi", {
-      modul: modul.value,
+
       tantangan: tantangan.value.trim(),
     });
     hasil.value = {
       respons: String(data.data?.respons || ""),
       pemberi: String(data.data?.pemberi || ""),
-      modul: String(data.data?.modul || modul.value),
+
     };
     if (!hasil.value.respons) toast.error("Server tidak mengembalikan angka balasan");
     else finishDraftSave(true);
@@ -78,11 +78,11 @@ async function generate() {
       <fieldset class="fs">
         <legend>Kode Tantangan</legend>
         <div class="grid">
-          <FSelect
-            v-model="modul"
-            label="Modul"
-            :options="pilihan.map((m) => ({ label: m.label, value: m.value }))"
-          />
+
+
+
+
+
           <FText v-model="tantangan" label="Kode Tantangan (6 digit)" placeholder="mis. 482913" />
         </div>
         <p v-if="!pilihan.length" class="note warn">

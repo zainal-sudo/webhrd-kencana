@@ -49,16 +49,16 @@ function jendelaSaatIni(now = Date.now()) {
     return Math.floor(now / WINDOW_MS)
 }
 
-function turunanRespons(modul, tantangan, pemberi, jendela) {
+function turunanRespons(tantangan, pemberi, jendela) {
     const h = crypto.createHmac('sha256', secret())
-    h.update(`${modul}|${tantangan}|${pemberi}|${jendela}`)
+    h.update(`${tantangan}|${pemberi}|${jendela}`)
     const angka = parseInt(h.digest('hex').slice(0, 12), 16) % 1000000
     return String(angka).padStart(6, '0')
 }
 
-/** Respons untuk tantangan + kode pemberi pada jendela waktu berjalan. */
-export function buatRespons(modul, tantangan, pemberi, now = Date.now()) {
-    return turunanRespons(String(modul), String(tantangan), normPemberi(pemberi), jendelaSaatIni(now))
+/** Respons untuk tantangan + kode pemberi pada jendela waktu berjalan (berlaku untuk semua modul otorisasi). */
+export function buatRespons(tantangan, pemberi, now = Date.now()) {
+    return turunanRespons(String(tantangan), normPemberi(pemberi), jendelaSaatIni(now))
 }
 
 export function normPemberi(pemberi) {
@@ -69,15 +69,15 @@ export function normPemberi(pemberi) {
  * Respons cocok bila sama dengan turunan pada jendela berjalan atau
  * `WINDOW_SLACK` jendela sebelumnya (toleransi jam & keterlambatan ketik).
  */
-export function responsValid(modul, tantangan, pemberi, respons, now = Date.now()) {
+export function responsValid(tantangan, pemberi, respons, now = Date.now()) {
     if (!secret()) return false
-    if (!modulValid(modul) || !tantanganValid(tantangan)) return false
+    if (!tantanganValid(tantangan)) return false
     const p = normPemberi(pemberi)
     if (!p || p.length > 30) return false
     if (!tantanganValid(respons)) return false
     const w = jendelaSaatIni(now)
     for (let i = 0; i <= WINDOW_SLACK; i += 1) {
-        if (turunanRespons(String(modul), String(tantangan), p, w - i) === String(respons)) return true
+        if (turunanRespons(String(tantangan), p, w - i) === String(respons)) return true
     }
     return false
 }
