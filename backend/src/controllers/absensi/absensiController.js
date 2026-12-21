@@ -5,6 +5,7 @@ import { applyKaryawanLookup } from '../../helpers/karyawanLookup.js'
 import { success, error, paginated } from '../../helpers/response.js'
 import { buildOrderBy, applyAllColumnFilters } from '../../helpers/browse.js'
 import { sendExcel } from '../../helpers/excel.js'
+import { SQL_STATUS_ABSENSI_EFEKTIF } from '../../helpers/absensiSplPagi.js'
 import { bacaBerkasAbsensi, simpanScanStaging, ringkasScanStaging, parseBaris, normTanggal, normJam } from '../../helpers/absensiImport.js'
 
 /**
@@ -45,7 +46,7 @@ const LIST_COLUMNS = {
     Scan1: 'a.scan1',
     Keluar: 'a.keluar',
     Scan2: 'a.scan2',
-    Status: 'a.status',
+    Status: SQL_STATUS_ABSENSI_EFEKTIF,
     Verifikasi: 'a.verifikasi',
     /* Keterangan status kerja: punya dokumen keluar (tkeluar) → 'Sudah Keluar',
      * selain itu NULL (tampil "-" di web) — status aktif/non-aktif diubah

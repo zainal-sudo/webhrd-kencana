@@ -46,7 +46,6 @@ const selectedNiks = ref<string[]>([]);
 const KETERANGAN_IJIN = [
   { value: 0, label: "Sakit" },
   { value: 1, label: "Ijin" },
-  { value: 2, label: "Alpha" },
   { value: 3, label: "Lain Lain" },
 ];
 const OPSI_PANGGILAN = [
@@ -57,6 +56,38 @@ const OPSI_ALASAN_TOLAK = [
   { value: "1", label: "Tidak Sesuai" },
   { value: "2", label: "Melewati Jam" },
 ];
+const DASAR_ATURAN_IZIN_TOLAK: Record<number, { pasal: string; judul: string; ringkasan: string }> = {
+  1: {
+    pasal: "Buku Saku Karyawan No. 016/EKS/HRD-KP/V/2024 — Bagian A.2.b.1 & D.2",
+    judul: "Ketentuan Izin Terlambat",
+    ringkasan: "Karyawan wajib memberitahu atasan; datang >15 menit tanpa pemberitahuan/izin atasan terhitung ALPHA.",
+  },
+  2: {
+    pasal: "Ketentuan Pengajuan Izin",
+    judul: "Ketentuan Izin 1/2 Hari",
+    ringkasan: "Pengajuan maksimal pada hari H sebelum jam selesai izin (tidak bisa H+1) dan memerlukan persetujuan atasan.",
+  },
+  3: {
+    pasal: "Buku Saku Karyawan No. 016/EKS/HRD-KP/V/2024 — Bagian A.2.b.4 & A.2.a.2",
+    judul: "Ketentuan Izin Tidak Masuk",
+    ringkasan: "Terjadwal wajib mengajukan izin minimal H-3; batas pengajuan maksimal H+1 hari kerja 10.00 WIB; sakit wajib surat keterangan dokter, lelayu wajib bukti; tanpa pengajuan ALPHA.",
+  },
+  4: {
+    pasal: "Buku Saku Karyawan No. 016/EKS/HRD-KP/V/2024 — Bagian A.2.b.2",
+    judul: "Ketentuan Izin Meninggalkan Pekerjaan",
+    ringkasan: "Durasi maksimal 2 jam (lebih dari 2 jam gunakan jenis Izin 1/2 Hari) dan memerlukan persetujuan atasan.",
+  },
+  5: {
+    pasal: "Buku Saku Karyawan No. 016/EKS/HRD-KP/V/2024 — Bagian A.2.a.2",
+    judul: "Ketentuan Perijinan Dinas Luar",
+    ringkasan: "Pengajuan maksimal H+1 hari kerja pukul 10.00 WIB dari tanggal akhir izin.",
+  },
+};
+const dasarAturanIzinAktif = computed(() => {
+  if (props.jenis !== "ijin") return null;
+  const id = Number(data.value?.pj_ji_id || 0);
+  return DASAR_ATURAN_IZIN_TOLAK[id] || null;
+});
 const PAKAI_JAM2 = [2, 4, 5];
 const TANPA_JAM = [3];
 interface DraftRincianLembur {
@@ -65,6 +96,7 @@ interface DraftRincianLembur {
   jam_akhir: string;
   keterangan: string;
   panggilan: boolean;
+  hari_libur: boolean;
 }
 const modeUbah = ref(false);
 const menyimpanUbah = ref(false);
@@ -77,6 +109,13 @@ const formIjin = ref({
   tanggal2: "",
   jam: "",
   jam2: "",
+  catatan_ubah: "",
+});
+const wajibCatatanUbah = computed(() => {
+  if (props.jenis !== "ijin" || !data.value) return false;
+  const jenisBerubah = Number(formIjin.value.jenis_ijin_id || 0) !== Number(data.value.jenis_ijin_id || 0);
+  const alasanBerubah = String(formIjin.value.alasan || "").trim() !== String(data.value.alasan || "").trim();
+  return jenisBerubah || alasanBerubah;
 });
 const formLembur = ref({
   jenis_kerja: "",
@@ -221,6 +260,8 @@ const router = useRouter();
 const HASH_PRATINJAU = "#pratinjau";
 const lampiranBlobUrls = ref<Record<string, string>>({});
 const lampiranGalat = ref<Record<string, string>>({});
+const verifFotoBlobUrl = ref("");
+const verifFotoGalat = ref("");
 const pratinjauLampiran = ref<{ url: string; nama: string } | null>(null);
 
 function bukaPratinjauLampiran(url: string, nama: string) {
@@ -263,7 +304,28 @@ function bersihkanLampiranBlobs() {
   }
   lampiranBlobUrls.value = {};
   lampiranGalat.value = {};
+  if (verifFotoBlobUrl.value) {
+    URL.revokeObjectURL(verifFotoBlobUrl.value);
+    verifFotoBlobUrl.value = "";
+  }
+  verifFotoGalat.value = "";
   pratinjauLampiran.value = null;
+}
+
+async function muatFotoVerifikasiLogin() {
+  if (verifFotoBlobUrl.value) {
+    URL.revokeObjectURL(verifFotoBlobUrl.value);
+    verifFotoBlobUrl.value = "";
+  }
+  verifFotoGalat.value = "";
+  const v = data.value?.verifikasi_login;
+  if (!v?.boleh_lihat_foto || !v?.ada_foto || !v?.foto_url) return;
+  try {
+    const res = await api.get(v.foto_url, { responseType: "blob" });
+    verifFotoBlobUrl.value = URL.createObjectURL(res.data);
+  } catch (e) {
+    verifFotoGalat.value = getErrorMessage(e, "Gagal memuat foto login");
+  }
 }
 
 async function muatSemuaLampiran() {
@@ -625,7 +687,7 @@ function toggleSelectAll() {
   else selectedNiks.value = [...pendingNiks.value];
 }
 
-async function muat() {
+async function muat(opts?: { skipMedia?: boolean }) {
   loading.value = true;
   pesan.value = "";
   pesanDataBerubah.value = "";
@@ -645,7 +707,9 @@ async function muat() {
       kept.length === 0 && isApproval.value && props.bolehApprove && pendingList.length === 1
         ? [pendingList[0]]
         : kept;
-    await muatSemuaLampiran();
+    if (!opts?.skipMedia) {
+      await Promise.all([muatSemuaLampiran(), muatFotoVerifikasiLogin()]);
+    }
   } catch (e) {
     pesan.value = getErrorMessage(e, "Gagal memuat detail pengajuan");
   } finally {
@@ -685,16 +749,22 @@ async function kirim(aksi: "setuju" | "tolak") {
       body
     );
     const ringkasanRes = res?.data?.ringkasan_status;
+    const infoAlpha = res?.data?.dicatat_alpha ? " — Alpha tercatat & nomor IJN diterbitkan." : "";
     toast.success(
       (res?.message || "Approval berhasil diproses.") +
-        (ringkasanRes ? ` (${ringkasanRes})` : "")
+        (ringkasanRes ? ` (${ringkasanRes})` : "") +
+        infoAlpha
     );
     formTolak.value = false;
     alasan.value = null;
     catatan.value = "";
     selectedNiks.value = [];
-    await muat();
+    const statusBaru = String(res?.data?.status || "");
+    const tiketSelesai = ["diterima", "ditolak", "sebagian", "dibatalkan"].includes(statusBaru);
     emit("approved");
+    if (!tiketSelesai) {
+      await muat({ skipMedia: true });
+    }
   } catch (e) {
     const status = (e as any)?.response?.status;
     const teks = getErrorMessage(e, "Gagal memproses approval");
@@ -762,7 +832,7 @@ async function setuju() {
     return;
   }
   if (props.jenis === "ijin" && keteranganHrd.value === null) {
-    toast.warning("Tentukan keterangan izin (Sakit / Ijin / Alpha / Lain Lain) terlebih dahulu sebelum menyetujui.");
+    toast.warning("Tentukan keterangan izin (Sakit / Ijin / Lain Lain) terlebih dahulu sebelum menyetujui.");
     return;
   }
   memproses.value = true;
@@ -901,6 +971,7 @@ const snapshotUbahSaatIni = computed(() => {
         jam_akhir: String(r?.jam_akhir || ""),
         keterangan: String(r?.keterangan || "").trim(),
         panggilan: Boolean(r?.panggilan),
+        hari_libur: Boolean(r?.hari_libur),
       };
     }),
   });
@@ -924,6 +995,7 @@ async function mulaiUbah() {
       tanggal2: tgl2,
       jam: jamUntukInput(data.value.jam),
       jam2: jamUntukInput(data.value.jam2),
+      catatan_ubah: "",
     };
   } else {
     const mapRincian: Record<string, DraftRincianLembur> = {};
@@ -937,6 +1009,7 @@ async function mulaiUbah() {
           jam_akhir: jamUntukInput(r.jam_akhir),
           keterangan: String(r.keterangan || ""),
           panggilan: Boolean(r.panggilan),
+          hari_libur: Boolean(r.hari_libur),
         };
       }
     }
@@ -971,6 +1044,11 @@ async function simpanUbah() {
         toast.warning("Tanggal mulai tidak boleh melebihi tanggal selesai.");
         return;
       }
+      const catatanUbah = String(formIjin.value.catatan_ubah || "").trim();
+      if (wajibCatatanUbah.value && !catatanUbah) {
+        toast.warning("Catatan/alasan perubahan wajib diisi saat mengubah jenis izin atau keterangan pengajuan.");
+        return;
+      }
       payload = {
         jenis_ijin_id: formIjin.value.jenis_ijin_id,
         alasan: formIjin.value.alasan,
@@ -978,6 +1056,7 @@ async function simpanUbah() {
         tanggal2: tgl2,
         jam: ijinPakaiJam.value ? formIjin.value.jam : "",
         jam2: ijinPakaiJam2.value ? formIjin.value.jam2 : "",
+        ...(catatanUbah ? { catatan_ubah: catatanUbah } : {}),
       };
     } else {
       const jk = formLembur.value.jenis_kerja.trim();
@@ -994,6 +1073,7 @@ async function simpanUbah() {
         jam_akhir: string;
         keterangan: string;
         panggilan: number;
+        hari_libur: number;
       }[] = [];
       for (const k of karyawanList.value) {
         for (const r of k.rincian || []) {
@@ -1014,6 +1094,7 @@ async function simpanUbah() {
             jam_akhir: draft.jam_akhir || "00:00",
             keterangan: draft.keterangan ?? "",
             panggilan: draft.panggilan ? 1 : 0,
+            hari_libur: draft.hari_libur ? 1 : 0,
           });
         }
       }
@@ -1101,7 +1182,12 @@ onUnmounted(() => {
             <button type="button" class="btn ghost sm" :disabled="menyimpanUbah" @click="modeUbah = false">
               Batal
             </button>
-            <button type="button" class="btn ok sm" :disabled="menyimpanUbah || !adaPerubahanUbah" @click="simpanUbah">
+            <button
+              type="button"
+              class="btn ok sm"
+              :disabled="menyimpanUbah || !adaPerubahanUbah || (wajibCatatanUbah && !formIjin.catatan_ubah.trim())"
+              @click="simpanUbah"
+            >
               {{ menyimpanUbah ? "Menyimpan..." : "Simpan" }}
             </button>
           </div>
@@ -1149,6 +1235,18 @@ onUnmounted(() => {
             <label v-if="ijinPakaiJam2">
               <span>Jam Selesai</span>
               <input v-model="formIjin.jam2" type="time" :disabled="menyimpanUbah" />
+            </label>
+          </div>
+          <div v-if="wajibCatatanUbah" class="edit-grid" style="margin-top: 8px">
+            <label class="wide">
+              <span>Catatan / Alasan Perubahan HRD <strong style="color: #dc2626">*</strong></span>
+              <input
+                v-model="formIjin.catatan_ubah"
+                type="text"
+                maxlength="150"
+                placeholder="Wajib diisi saat mengubah jenis izin atau keterangan pengajuan..."
+                :disabled="menyimpanUbah"
+              />
             </label>
           </div>
           <div class="muted edit-hint">
@@ -1260,6 +1358,92 @@ onUnmounted(() => {
                 <dd><b>{{ data.jenis_kerja || data.jenis_kerja_ringkas || "-" }}</b></dd>
               </div>
             </template>
+            <div class="meta-row meta-row-top">
+              <dt>Verifikasi Login</dt>
+              <dd>
+                <span v-if="!data.verifikasi_login" class="muted">Tidak tersedia (sesi login lama)</span>
+                <div v-else class="verif-login-wrap">
+                  <div class="verif-login-head">
+                    <span
+                      class="pill"
+                      :class="
+                        data.verifikasi_login.status === 'ada_foto'
+                          ? 'ok'
+                          : data.verifikasi_login.status === 'foto_dihapus'
+                            ? 'neutral'
+                            : 'wait'
+                      "
+                    >
+                      {{ data.verifikasi_login.status_label }}
+                    </span>
+                    <span v-if="data.verifikasi_login.waktu_login" class="muted">
+                      · Login {{ formatTanggalWaktu(data.verifikasi_login.waktu_login) }}
+                    </span>
+                  </div>
+
+                  <div
+                    v-if="data.verifikasi_login.ada_foto && data.verifikasi_login.boleh_lihat_foto"
+                    class="lampiran-item verif-foto-card"
+                  >
+                    <div v-if="verifFotoGalat" class="lampiran-error">{{ verifFotoGalat }}</div>
+                    <img
+                      v-else-if="verifFotoBlobUrl"
+                      :src="verifFotoBlobUrl"
+                      :alt="`Foto verifikasi login ${data.pengaju_nama || ''}`"
+                      title="Klik untuk memperbesar"
+                      @click="
+                        bukaPratinjauLampiran(
+                          verifFotoBlobUrl,
+                          `Foto Verifikasi Pengaju (${data.pengaju_nama || data.pengaju_nik || '-'})`
+                        )
+                      "
+                    />
+                    <span v-else class="file-icon">...</span>
+                    <div class="lampiran-meta">
+                      <span class="lampiran-nama">Foto Verifikasi Pengaju saat Login</span>
+                      <div v-if="verifFotoBlobUrl" class="lampiran-aksi">
+                        <button
+                          type="button"
+                          class="lampiran-link"
+                          @click="
+                            bukaPratinjauLampiran(
+                              verifFotoBlobUrl,
+                              `Foto Verifikasi Pengaju (${data.pengaju_nama || data.pengaju_nik || '-'})`
+                            )
+                          "
+                        >
+                          Perbesar
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div
+                    v-else-if="data.verifikasi_login.ada_foto && !data.verifikasi_login.boleh_lihat_foto"
+                    class="muted"
+                  >
+                    Foto tersedia (hanya dapat dilihat admin dengan hak akses SIP Login).
+                  </div>
+
+                  <div v-else-if="data.verifikasi_login.status === 'foto_dihapus'" class="muted">
+                    Foto sudah dibersihkan
+                    <template v-if="data.verifikasi_login.foto_dihapus_oleh">
+                      ({{
+                        data.verifikasi_login.foto_dihapus_oleh === "sistem_retensi"
+                          ? "otomatis retensi"
+                          : `oleh ${data.verifikasi_login.foto_dihapus_oleh}`
+                      }}<template v-if="data.verifikasi_login.foto_dihapus_pada">
+                        · {{ formatTanggalWaktu(data.verifikasi_login.foto_dihapus_pada) }}</template
+                      >)
+                    </template>
+                  </div>
+
+                  <div v-else-if="data.verifikasi_login.alasan_lewati" class="muted">
+                    {{ data.verifikasi_login.alasan_lewati }}
+                  </div>
+                </div>
+              </dd>
+            </div>
             <div v-if="data.status === 'dibatalkan' && data.batal_alasan" class="meta-row meta-row-top">
               <dt>Alasan Batal</dt>
               <dd class="hrd-edit-note">{{ data.batal_alasan }}</dd>
@@ -1273,7 +1457,7 @@ onUnmounted(() => {
             <div v-if="data.hrd_ubah_pada" class="meta-row meta-row-top">
               <dt>Diubah HRD</dt>
               <dd class="hrd-edit-note">
-                <span><b>{{ data.hrd_ubah_by || "HRD" }}</b> · {{ formatTanggalWaktu(data.hrd_ubah_pada) }}</span>
+                <span><b>HRD</b> · {{ formatTanggalWaktu(data.hrd_ubah_pada) }}</span>
                 <div v-if="data.hrd_ubah_ringkasan" class="muted">{{ formatTeksTanggal(data.hrd_ubah_ringkasan) }}</div>
               </dd>
             </div>
@@ -1387,6 +1571,13 @@ onUnmounted(() => {
                   >
                     Punya izin lain di tanggal sama ({{ izinLainNik(k.nik).map((x) => `${x.jenis_izin} · ${x.referensi}`).join("; ") }})
                   </div>
+                  <div
+                    v-for="(warn, wi) in k.peringatan_jam || []"
+                    :key="`pj-${wi}`"
+                    style="font-size: 11px; color: #b45309; font-weight: 600; margin-top: 2px"
+                  >
+                    ⚠ {{ warn }}
+                  </div>
                 </td>
                 <td>{{ [k.jabatan, k.bagian].filter(Boolean).join(" / ") || "-" }}</td>
                 <td class="mono">{{ k.nomor_dokumen || "-" }}</td>
@@ -1451,6 +1642,13 @@ onUnmounted(() => {
                   >
                     Punya izin lain di tanggal sama ({{ izinLainNik(k.nik).map((x) => `${x.jenis_izin} · ${x.referensi}`).join("; ") }})
                   </div>
+                  <div
+                    v-for="(warn, wi) in k.peringatan_jam || []"
+                    :key="`pj-${wi}`"
+                    style="font-size: 11px; color: #b45309; font-weight: 600; margin-top: 2px"
+                  >
+                    ⚠ {{ warn }}
+                  </div>
                 </td>
                 <td>
                   <div
@@ -1499,6 +1697,16 @@ onUnmounted(() => {
                           aria-label="Jenis lembur"
                           :disabled="menyimpanUbah"
                         />
+                        <label
+                          style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap"
+                        >
+                          <input
+                            v-model="formLembur.rincian[kunciRincian(k.nik, r.tanggal)].hari_libur"
+                            type="checkbox"
+                            :disabled="menyimpanUbah"
+                          />
+                          Hari Libur
+                        </label>
                       </div>
                       <label class="rincian-ket-field">
                         <span>{{ ijinKolektif ? "Keterangan" : "Keterangan (= Jenis Kerja)" }}</span>
@@ -1516,6 +1724,9 @@ onUnmounted(() => {
                       <span class="mono-val">{{ formatTanggal(r.tanggal) }} · {{ formatJamRingkas(r.jam_mulai) }}–{{ formatJamRingkas(r.jam_akhir) }}</span>
                       <span class="pill" :class="r.panggilan ? 'wait' : 'neutral'">
                         {{ r.panggilan ? "Panggilan" : "Biasa" }}
+                      </span>
+                      <span v-if="r.hari_libur" class="pill hrd" style="margin-left: 4px">
+                        Hari Libur
                       </span>
                       <span v-if="r.keterangan" class="muted">· {{ r.keterangan }}</span>
                     </template>
@@ -1654,6 +1865,14 @@ onUnmounted(() => {
             </div>
 
             <div v-if="formTolak" class="reject-form">
+              <div
+                v-if="dasarAturanIzinAktif"
+                class="bypass-banner"
+                style="margin-bottom: 8px; background: #eff6ff; border-color: #bfdbfe; color: #1e3a8a"
+              >
+                <b>{{ dasarAturanIzinAktif.judul }}</b> ({{ dasarAturanIzinAktif.pasal }}):
+                {{ dasarAturanIzinAktif.ringkasan }}
+              </div>
               <div class="reject-fields">
                 <div class="edit-field reject-alasan">
                   <span>Alasan penolakan</span>
@@ -1682,6 +1901,13 @@ onUnmounted(() => {
                     Kirim Tolak ({{ selectedPending.length }})
                   </button>
                 </div>
+              </div>
+              <div
+                v-if="jenis === 'ijin' && alasan === '2'"
+                class="bypass-banner"
+                style="margin-top: 8px"
+              >
+                Penolakan izin dengan alasan <b>Melewati Jam</b> akan otomatis mencatat <b>Alpha</b> pada data izin dan menerbitkan nomor <b>IJN</b>.
               </div>
             </div>
           </template>
@@ -2023,6 +2249,9 @@ onUnmounted(() => {
 .lampiran-nama { font-size: 10.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lampiran-aksi { display: flex; gap: 8px; }
 .lampiran-link { background: none; border: none; padding: 0; color: var(--ds-primary, #1b5e9e); font-size: 10.5px; font-weight: 700; text-decoration: underline; cursor: pointer; font-family: inherit; }
+.verif-login-wrap { display: flex; flex-direction: column; gap: 5px; }
+.verif-login-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.verif-foto-card { width: fit-content; max-width: 100%; }
 .lampiran-lightbox { position: fixed; inset: 0; z-index: 9999; background: rgba(10, 18, 30, 0.86); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 20px; }
 .lampiran-lightbox img { max-width: min(92vw, 960px); max-height: 82vh; object-fit: contain; border-radius: 8px; background: #0f172a; box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45); }
 .lampiran-lightbox-bar { display: flex; align-items: center; gap: 10px; color: #e2e8f0; font-size: 12px; flex-wrap: wrap; justify-content: center; }

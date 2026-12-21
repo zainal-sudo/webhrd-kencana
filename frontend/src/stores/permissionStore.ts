@@ -138,11 +138,16 @@ export const usePermissionStore = defineStore("permission", {
           const historyPosition = laporan.findIndex((m) => m.key === "frmHistoryKaryawan");
           laporan.splice(historyPosition, 0, lemburLibur);
         }
-        // Laporan Akhir Tahun selalu menjadi menu laporan paling akhir.
+        // Laporan Akhir Tahun di bagian akhir laporan, disusul SIP Login paling bawah.
         const akhirTahunIndex = laporan.findIndex((m) => m.key === "frmLapAkhirTahun");
         if (akhirTahunIndex !== -1) {
           const [akhirTahun] = laporan.splice(akhirTahunIndex, 1);
           laporan.push(akhirTahun);
+        }
+        const fotoLoginIndex = laporan.findIndex((m) => m.key === "frmFotoLogin");
+        if (fotoLoginIndex !== -1) {
+          const [fotoLogin] = laporan.splice(fotoLoginIndex, 1);
+          laporan.push(fotoLogin);
         }
       }
 

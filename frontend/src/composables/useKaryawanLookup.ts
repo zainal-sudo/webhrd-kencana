@@ -33,8 +33,6 @@ export function useKaryawanLookup(endpoint: string) {
       const id = ++requestId;
       state.loading = true;
       state.error = "";
-      // Do not leave stale selectable rows after an error or during a request.
-      state.rows = [];
       try {
         const { data } = await api.get(endpoint, {
           params: { ...context, page, per_page: state.pagination.per_page, ...(state.sortBy ? { sort_by: state.sortBy, sort_dir: state.sortDir } : {}) },
@@ -45,6 +43,8 @@ export function useKaryawanLookup(endpoint: string) {
         if (page > state.pagination.last_page) await state.load(state.pagination.last_page);
       } catch (error) {
         if (id !== requestId) return;
+        // Clear stale selectable rows when a request fails.
+        state.rows = [];
         state.error = "Gagal mencari karyawan. Silakan coba lagi.";
         throw error;
       } finally {

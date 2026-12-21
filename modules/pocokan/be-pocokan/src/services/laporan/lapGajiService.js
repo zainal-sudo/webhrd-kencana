@@ -53,7 +53,7 @@ const getLapGaji = async (periode1, periode2) => {
       kar_gapok,
       kar_rekening
 
-    ORDER BY ab_pab_kode, ab_kar_kode
+    ORDER BY ab_pab_kode ASC, bag_nama ASC, kar_nama ASC, ab_kar_kode ASC
     `,
         [periode1, periode2]
     );

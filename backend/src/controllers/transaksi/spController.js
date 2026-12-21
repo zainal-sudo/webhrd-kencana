@@ -201,7 +201,7 @@ export const lookupKaryawan = async (req, res, next) => {
         const lookup = applyKaryawanLookup(req.query, where, params)
         const [rows] = await pool.query(
             `SELECT k.kar_Nik AS Nik, k.kar_nama AS Nama, k.kar_pab_kode AS Pabrik,
-                    j.jab_nama AS Jabatan, k.kar_bagian AS Bagian,
+                    COALESCE(NULLIF(j.jab_nama, ''), NULLIF(k.kar_jab_kode, ''), '') AS Jabatan, k.kar_bagian AS Bagian,
                     IF(k.kar_status_aktif = 1, 'Aktif', 'Non Aktif') AS Status
              FROM tkaryawan k LEFT JOIN tjabatan j ON j.jab_kode = k.kar_jab_kode
              ${lookup.where} ${lookup.orderBy} LIMIT ? OFFSET ?`,

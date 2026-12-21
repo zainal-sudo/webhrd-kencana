@@ -1,6 +1,7 @@
 import { success, error } from '../../helpers/response.js'
 import pool from '../../config/database.js'
 import { denganKunciNomor } from '../../helpers/nomor.js'
+import { normalisasiAlasanTolak } from '../../helpers/approvalHrdConfig.js'
 import { prosesHrd, ubahPengajuanHrd, hapusPengajuanHrd } from '../../services/transaksi/approvalHrdService.js'
 
 const JENIS = new Set(['ijin', 'lembur'])
@@ -47,7 +48,7 @@ export const prosesApprovalHrdLokal = async (req, res) => {
                     alasan: aksi === 'tolak' ? alasan : null,
                     catatan,
                     keterangan,
-                    by: oleh,
+                    by: 'HRD',
                     ...(niks ? { niks } : {}),
                     ...(req.body && Object.prototype.hasOwnProperty.call(req.body, 'expected_diedit_pada')
                         ? { expected_diedit_pada: req.body.expected_diedit_pada }
@@ -64,11 +65,13 @@ export const prosesApprovalHrdLokal = async (req, res) => {
             }
         }
 
-        // Hanya aksi 'setuju' yang menerbitkan nomor IJN./LEM. baru -> kunci seri agar anti-bentrok
-        const hasil =
-            aksi === 'setuju'
-                ? await denganKunciNomor(conn, jenis === 'ijin' ? 'IJN.' : 'LEM.', jalankanTransaksi)
-                : await jalankanTransaksi()
+        // Aksi 'setuju' dan tolak izin 'Melewati Jam' (otomatis terbit Alpha IJN.) menerbitkan nomor baru -> kunci seri
+        const perluKunciNomor =
+            aksi === 'setuju' ||
+            (aksi === 'tolak' && jenis === 'ijin' && normalisasiAlasanTolak(alasan)?.kode === '2')
+        const hasil = perluKunciNomor
+            ? await denganKunciNomor(conn, jenis === 'ijin' ? 'IJN.' : 'LEM.', jalankanTransaksi)
+            : await jalankanTransaksi()
 
         console.log(
             `[approval-hrd-lokal] tiket=${tiket} jenis=${jenis} aksi=${aksi} oleh=${oleh} status=ok`
@@ -111,7 +114,7 @@ export const hapusApprovalHrdLokal = async (req, res) => {
     const conn = await pool.getConnection()
     try {
         await conn.beginTransaction()
-        const hasil = await hapusPengajuanHrd(conn, { jenis, tiket, alasan, by: oleh })
+        const hasil = await hapusPengajuanHrd(conn, { jenis, tiket, alasan, by: 'HRD' })
         await conn.commit()
         console.log(`[approval-hrd-hapus] tiket=${tiket} jenis=${jenis} oleh=${oleh} status=ok`)
         return success(res, hasil, 'Pengajuan berhasil dibatalkan oleh HRD')
@@ -146,7 +149,7 @@ export const ubahApprovalHrdLokal = async (req, res) => {
             jenis,
             tiket,
             data: req.body || {},
-            by: oleh,
+            by: 'HRD',
         })
         await conn.commit()
         console.log(`[approval-hrd-ubah] tiket=${tiket} jenis=${jenis} oleh=${oleh} status=ok`)

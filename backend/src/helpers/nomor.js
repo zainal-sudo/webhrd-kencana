@@ -73,14 +73,22 @@ export async function nomorTahunan({ table, column, dateColumn, template }, tang
 }
 
 /**
+ * 2 digit numerik awalan NIK dari kode pabrik: hanya ambil angka (0-9) lalu pad 0.
+ * Contoh: "P01" -> "01", "SL1" -> "01", "P042" -> "04", "K13" -> "13", "HO"/"KBD" -> "00".
+ */
+export function prefixPabrikNik(pabKode) {
+    return String(pabKode || '').replace(/\D/g, '').slice(0, 2).padStart(2, '0')
+}
+
+/**
  * NIK karyawan: 2 digit kode pabrik + mmyy + 4 digit urut (meniru Delphi).
- * @param {string} pabKode kode pabrik, mis. "P01"
+ * @param {string} pabKode kode pabrik, mis. "P01", "HO", "SL1"
  */
 export async function nomorNik(pabKode, tanggal) {
     const [rows] = await pool.query('SELECT MAX(RIGHT(kar_Nik, 4)) AS m FROM tkaryawan')
     const maxVal = rows[0]?.m ? parseInt(rows[0].m, 10) : 0
     const d = tanggal ? new Date(tanggal) : new Date()
-    const pab = String(pabKode || '00').substring(1, 3).padStart(2, '0')
+    const pab = prefixPabrikNik(pabKode)
     const mmyy = `${pad(d.getMonth() + 1, 2)}${yy(tanggal)}`
     return `${pab}${mmyy}${pad(maxVal + 1, 4)}`
 }

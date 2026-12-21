@@ -72,9 +72,6 @@ function tambahMenit(jam, menit) {
 /* �"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"? verifikasi trigger tabsensi �"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"? */
 
 async function snapshotTabsensi(conn, niks, tanggalAwal, tanggalAkhir) {
-    const [countRows] = await conn.query('SELECT COUNT(*) AS c FROM tabsensi')
-    const jumlahAwal = Number(countRows[0].c)
-
     const [kodeRows] = await conn.query(
         `SELECT kar_Nik AS nik, kar_kode_absensi AS kode FROM tkaryawan
          WHERE kar_Nik IN (${inClause(niks)}) AND kar_kode_absensi IS NOT NULL AND kar_kode_absensi <> ''`,
@@ -82,7 +79,7 @@ async function snapshotTabsensi(conn, niks, tanggalAwal, tanggalAkhir) {
     )
     const petaKode = new Map(kodeRows.map((r) => [String(r.nik), String(r.kode)]))
     const kodes = [...new Set(kodeRows.map((r) => String(r.kode)))]
-    if (kodes.length === 0) return { jumlahAwal, kodes, petaKode, tanggalAwal, tanggalAkhir, rows: [] }
+    if (kodes.length === 0) return { kodes, petaKode, tanggalAwal, tanggalAkhir, rows: [] }
 
     const [rows] = await conn.query(
         `SELECT nik, tanggal, masuk, scan1, keluar, scan2, status, verifikasi, date_create, date_modify
@@ -91,7 +88,7 @@ async function snapshotTabsensi(conn, niks, tanggalAwal, tanggalAkhir) {
          ORDER BY nik, tanggal`,
         [...kodes, tanggalAwal, tanggalAkhir]
     )
-    return { jumlahAwal, kodes, petaKode, tanggalAwal, tanggalAkhir, rows }
+    return { kodes, petaKode, tanggalAwal, tanggalAkhir, rows }
 }
 
 async function bacaTabsensi(conn, snap) {
@@ -116,16 +113,16 @@ function samaKecualiStatus(a, b) {
 }
 
 async function verifikasiTabsensi(conn, snap, dokumenMap) {
-    const [countRows] = await conn.query('SELECT COUNT(*) AS c FROM tabsensi')
-    const jumlahAkhir = Number(countRows[0].c)
-    if (jumlahAkhir !== snap.jumlahAwal) {
+    const sesudah = await bacaTabsensi(conn, snap)
+    const jumlahAwal = snap.rows.length
+    const jumlahAkhir = sesudah.length
+    if (jumlahAkhir !== jumlahAwal) {
         throw gagal(
-            `Trigger tabsensi mengubah jumlah baris (${snap.jumlahAwal} -> ${jumlahAkhir}); approval dibatalkan`,
+            `Trigger tabsensi mengubah jumlah baris (${jumlahAwal} -> ${jumlahAkhir}); approval dibatalkan`,
             500
         )
     }
 
-    const sesudah = await bacaTabsensi(conn, snap)
     const petaSesudah = new Map(sesudah.map((r) => [kunciBaris(r), r]))
     const petaSebelum = new Map(snap.rows.map((r) => [kunciBaris(r), r]))
     const berubahStatus = []
@@ -167,7 +164,7 @@ async function verifikasiTabsensi(conn, snap, dokumenMap) {
         }
     }
 
-    return { jumlah_awal: snap.jumlahAwal, jumlah_akhir: jumlahAkhir, berubah_status: berubahStatus }
+    return { jumlah_awal: jumlahAwal, jumlah_akhir: jumlahAkhir, berubah_status: berubahStatus }
 }
 
 /* �"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"? IZIN �"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"? */
@@ -345,8 +342,8 @@ async function buatDokumenLembur(conn, header, dtl, tiket, niksTarget) {
             await conn.query(
                 `INSERT INTO tlembur_dtl
                     (lemd_lem_nomor, lemd_kar_nik, lemd_jammulai, lemd_jamakhir,
-                     lemd_keterangan, lemd_panggilan)
-                 VALUES (?, ?, ?, ?, ?, ?)`,
+                     lemd_keterangan, lemd_panggilan, lemd_hari_libur)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)`,
                 [
                     nomor,
                     nik,
@@ -354,6 +351,7 @@ async function buatDokumenLembur(conn, header, dtl, tiket, niksTarget) {
                     d.pl_jamakhir,
                     potong(d.pl_keterangan, 200),
                     Number(d.pl_panggilan) ? 1 : 0,
+                    Number(d.pl_hari_libur) ? 1 : 0,
                 ]
             )
             await conn.query(
@@ -494,15 +492,20 @@ export async function prosesHrd(
     const sudah = dipilih.filter((n) => sudahDiputus.has(n))
     if (sudah.length) throw gagal(`NIK sudah diputus HRD: ${sudah.join(', ')}`, 409)
 
-    const byAproval = potong(by || 'HRD', 30)
+    const byAproval = 'HRD'
     const catatanSimpan = potong(catatan, 200)
 
+    let _dokumenTolak = null
     if (aksiNorm === 'tolak') {
         const alasanNorm = normalisasiAlasanTolak(alasan)
         if (!alasanNorm) {
             throw gagal("Alasan penolakan wajib diisi: Tidak Sesuai atau Melewati Jam", 400)
         }
         const alasanSimpan = alasanNorm.label
+        // Penolakan izin karena "Melewati Jam" otomatis mencatat Alpha (ij_keterangan = 2) & menerbitkan nomor IJN.
+        if (cfg.key === 'ijin' && alasanNorm.kode === '2') {
+            _dokumenTolak = await buatDokumenIjin(conn, header, dtl, tiket, dipilih, 2)
+        }
         for (const nik of dipilih) {
             await conn.query(
                 `INSERT INTO tpengajuan_approval
@@ -519,8 +522,8 @@ export async function prosesHrd(
         if (cfg.key === 'ijin') {
             if (keterangan !== undefined && keterangan !== null && keterangan !== '') {
                 const n = Number(keterangan)
-                if (!Number.isInteger(n) || !KETERANGAN_IJIN_SET.has(n)) {
-                    throw gagal('Keterangan ijin tidak valid (harus 0=Sakit, 1=Ijin, 2=Alpha, 3=Lain Lain)', 400)
+                if (!Number.isInteger(n) || !KETERANGAN_IJIN_SETUJU_SET.has(n)) {
+                    throw gagal('Keterangan ijin tidak valid (harus 0=Sakit, 1=Ijin, 3=Lain Lain)', 400)
                 }
                 ketFinal = n
             } else {
@@ -529,13 +532,13 @@ export async function prosesHrd(
                     'SELECT ij_keterangan FROM tijin WHERE no_tiket = ? AND ij_keterangan IS NOT NULL LIMIT 1',
                     [tiket]
                 )
-                if (prevKet.length > 0 && KETERANGAN_IJIN_SET.has(Number(prevKet[0].ij_keterangan))) {
+                if (prevKet.length > 0 && KETERANGAN_IJIN_SETUJU_SET.has(Number(prevKet[0].ij_keterangan))) {
                     ketFinal = Number(prevKet[0].ij_keterangan)
                 }
             }
-            if (ketFinal === null || !KETERANGAN_IJIN_SET.has(ketFinal)) {
+            if (ketFinal === null || !KETERANGAN_IJIN_SETUJU_SET.has(ketFinal)) {
                 throw gagal(
-                    'Keterangan izin (Sakit/Ijin/Alpha/Lain Lain) wajib ditentukan oleh HRD saat menyetujui',
+                    'Keterangan izin (Sakit/Ijin/Lain Lain) wajib ditentukan oleh HRD saat menyetujui',
                     400
                 )
             }
@@ -591,12 +594,17 @@ export async function prosesHrd(
     }
     if (aksiNorm === 'tolak') {
         const alasanNorm = normalisasiAlasanTolak(alasan)
-        return { ...base, alasan: alasanNorm.label }
+        return {
+            ...base,
+            alasan: alasanNorm.label,
+            ...(_dokumenTolak || {}),
+            ...(_dokumenTolak ? { dicatat_alpha: true } : {}),
+        }
     }
     return { ...base, ...(_dokumenSetuju || {}) }
 }
 
-const KETERANGAN_IJIN_SET = new Set([0, 1, 2, 3])
+const KETERANGAN_IJIN_SETUJU_SET = new Set([0, 1, 3])
 const KETERANGAN_IJIN_LABEL = { 0: 'Sakit', 1: 'Ijin', 2: 'Alpha', 3: 'Lain Lain' }
 
 function normTglLokal(v) {
@@ -652,13 +660,13 @@ function labelRentangJam(j1, j2) {
     return a && b ? `${a}-${b}` : a || b
 }
 
-async function catatUbahHrd(conn, cfg, tiket, oleh, ringkasan) {
+async function catatUbahHrd(conn, cfg, tiket, _oleh, ringkasan) {
     try {
         await conn.query(
             `UPDATE \`${cfg.header}\`
-             SET \`${cfg.hrdUbahBy}\` = ?, \`${cfg.hrdUbahPada}\` = CURRENT_TIMESTAMP, \`${cfg.hrdUbahRingkasan}\` = ?
+             SET \`${cfg.hrdUbahPada}\` = CURRENT_TIMESTAMP, \`${cfg.hrdUbahRingkasan}\` = ?
              WHERE \`${cfg.tiket}\` = ?`,
-            [potong(oleh || 'HRD', 30), potong(ringkasan, 255), tiket]
+            [potong(ringkasan, 255), tiket]
         )
     } catch (err) {
         const msg = String(err?.message || '')
@@ -697,6 +705,7 @@ export async function ubahPengajuanHrd(conn, { jenis, tiket, data = {}, by }) {
         const ringkasanList = []
         let jiIdAkhir = Number(header.pj_ji_id || 0)
         let jiIdBerubah = false
+        let alasanBerubah = false
 
         if (data.jenis_ijin_id !== undefined && data.jenis_ijin_id !== null && data.jenis_ijin_id !== '') {
             const jiId = Number(data.jenis_ijin_id)
@@ -732,8 +741,21 @@ export async function ubahPengajuanHrd(conn, { jenis, tiket, data = {}, by }) {
             params.push(alasanBaru)
             diubah.alasan = alasanBaru
             if (alasanBaru !== String(header.pj_alasan || '').trim()) {
+                alasanBerubah = true
                 ringkasanList.push(alasanBaru ? `Alasan: ${alasanBaru}` : 'Alasan dikosongkan')
             }
+        }
+
+        if (jiIdBerubah || alasanBerubah) {
+            const catatanUbah = potong(String(data.catatan_ubah ?? '').trim(), 150)
+            if (!catatanUbah) {
+                throw gagal(
+                    'Catatan/alasan perubahan wajib diisi saat mengubah jenis izin atau keterangan pengajuan',
+                    400
+                )
+            }
+            ringkasanList.push(`Catatan HRD: ${catatanUbah}`)
+            diubah.catatan_ubah = catatanUbah
         }
 
         if (data.tanggal !== undefined || data.tanggal2 !== undefined) {
@@ -903,6 +925,12 @@ export async function ubahPengajuanHrd(conn, { jenis, tiket, data = {}, by }) {
                 sets.push('pl_panggilan = ?')
                 params.push(panggilBaru)
             }
+            let hariLiburBaru
+            if (r?.hari_libur !== undefined) {
+                hariLiburBaru = r.hari_libur === true || Number(r.hari_libur) === 1 ? 1 : 0
+                sets.push('pl_hari_libur = ?')
+                params.push(hariLiburBaru)
+            }
             if (!sets.length) continue
 
             let barisBerubah = false
@@ -926,6 +954,10 @@ export async function ubahPengajuanHrd(conn, { jenis, tiket, data = {}, by }) {
             if (panggilBaru !== undefined && panggilBaru !== Number(lama.pl_panggilan || 0)) {
                 barisBerubah = true
                 bidangBerubah.add('jenis lembur')
+            }
+            if (hariLiburBaru !== undefined && hariLiburBaru !== Number(lama.pl_hari_libur || 0)) {
+                barisBerubah = true
+                bidangBerubah.add('hari libur')
             }
 
             // Hanya ubah baris yang belum terbit nomor SPL agar konsisten dengan tlembur_dtl.
@@ -1022,7 +1054,7 @@ export async function hapusPengajuanHrd(conn, { jenis, tiket, alasan, by }) {
         `INSERT INTO tpengajuan_approval
             (pa_jenis, pa_tiket, pa_nik, pa_tahap, pa_status, pa_alasan, pa_catatan, pa_by)
          VALUES (?, ?, ?, 'batal', 0, NULL, ?, ?)`,
-        [cfg.key, tiket, header[cfg.pengaju], alasanBersih, by || 'HRD']
+        [cfg.key, tiket, header[cfg.pengaju], alasanBersih, 'HRD']
     )
 
     if (cfg.key === 'ijin') {

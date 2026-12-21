@@ -1,7 +1,22 @@
 import { Router } from 'express'
+import multer from 'multer'
 import { wajibHak } from '../middleware/permission.js'
 import { getAkhirTahun } from '../controllers/laporan/akhirTahunController.js'
 import { getLemburHariLiburList, setVerifikasiLemburHariLibur } from '../controllers/laporan/lemburHariLiburController.js'
+import {
+    getFotoLoginList,
+    getPengaturanFotoLogin,
+    updatePengaturanFotoLogin,
+    getFotoLoginBlob,
+    hapusSatuFotoLogin,
+    hapusFotoLoginMassal,
+    hapusLogLama,
+    getPanduanSip,
+    savePanduanSip,
+    deletePanduanSip,
+    getPanduanSipFile,
+    MAX_PDF_BYTES,
+} from '../controllers/laporan/fotoLoginController.js'
 import {
     getTidakMasukList,
     alphaOtomatis,
@@ -62,5 +77,22 @@ r.get('/absensi', wajibHak('frmLapAbsensi'), getAbsensiRekapList)
 
 /* ── Absensi Periode (ufrmLapAbsensiPeriode, `frmLapAbsensiPeriode`) ── */
 r.get('/absensi-periode', wajibHak('frmLapAbsensiPeriode'), getAbsensiPeriodeList)
+
+/* ── SIP Login — Verifikasi Foto Login, Retensi & Panduan (`frmFotoLogin`) ── */
+const uploadPdfPanduan = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: MAX_PDF_BYTES },
+})
+r.get('/foto-login', wajibHak('frmFotoLogin'), getFotoLoginList)
+r.get('/foto-login/pengaturan', wajibHak('frmFotoLogin'), getPengaturanFotoLogin)
+r.put('/foto-login/pengaturan', wajibHak('frmFotoLogin', 'edit'), updatePengaturanFotoLogin)
+r.get('/foto-login/panduan', wajibHak('frmFotoLogin'), getPanduanSip)
+r.put('/foto-login/panduan/:kunci', wajibHak('frmFotoLogin', 'edit'), uploadPdfPanduan.single('file'), savePanduanSip)
+r.delete('/foto-login/panduan/:kunci', wajibHak('frmFotoLogin', 'edit'), deletePanduanSip)
+r.get('/foto-login/panduan/:kunci/file', wajibHak('frmFotoLogin'), getPanduanSipFile)
+r.post('/foto-login/hapus-foto-massal', wajibHak('frmFotoLogin', 'delete'), hapusFotoLoginMassal)
+r.post('/foto-login/hapus-log-lama', wajibHak('frmFotoLogin', 'delete'), hapusLogLama)
+r.get('/foto-login/:id/foto', wajibHak('frmFotoLogin'), getFotoLoginBlob)
+r.delete('/foto-login/:id/foto', wajibHak('frmFotoLogin', 'delete'), hapusSatuFotoLogin)
 
 export default r

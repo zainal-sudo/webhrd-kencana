@@ -35,7 +35,6 @@ function buatDb() {
             pj_status TEXT,
             pj_approver_nik TEXT,
             pj_approver_level INTEGER DEFAULT 1,
-            pj_hrd_ubah_by TEXT,
             pj_hrd_ubah_pada TEXT,
             pj_hrd_ubah_ringkasan TEXT
         );
@@ -53,7 +52,6 @@ function buatDb() {
             pl_status TEXT,
             pl_approver_nik TEXT,
             pl_approver_level INTEGER DEFAULT 1,
-            pl_hrd_ubah_by TEXT,
             pl_hrd_ubah_pada TEXT,
             pl_hrd_ubah_ringkasan TEXT
         );
@@ -100,12 +98,11 @@ test('ubahPengajuanHrd ijin: berhasil ubah jenis_ijin dan alasan pada status men
     })
     assert.equal(hasil.jenis_ijin_id, 3)
     assert.equal(hasil.jenis_ijin, 'Tidak Masuk')
-    const row = db.prepare('SELECT pj_ji_id, pj_alasan, pj_hrd_ubah_by, pj_hrd_ubah_pada, pj_hrd_ubah_ringkasan FROM tpengajuan_ijin WHERE pj_tiket = ?').get('IJ-001')
+    const row = db.prepare('SELECT pj_ji_id, pj_alasan, pj_hrd_ubah_pada, pj_hrd_ubah_ringkasan FROM tpengajuan_ijin WHERE pj_tiket = ?').get('IJ-001')
     assert.deepEqual(
         { pj_ji_id: row.pj_ji_id, pj_alasan: row.pj_alasan },
         { pj_ji_id: 3, pj_alasan: 'Demam tinggi (surat dokter)' }
     )
-    assert.equal(row.pj_hrd_ubah_by, 'HRD')
     assert.ok(row.pj_hrd_ubah_pada)
     assert.match(row.pj_hrd_ubah_ringkasan, /Jenis izin: Terlambat -> Tidak Masuk/)
 })
@@ -190,9 +187,8 @@ test('ubahPengajuanHrd lembur: ubah jenis_kerja, tanggal, jam, panggilan & uraia
     assert.equal(hasil.jenis_kerja, 'Finishing & QC')
     assert.equal(hasil.jumlah_rincian_diubah, 1)
 
-    const hdr = db.prepare('SELECT pl_jenis_kerja, pl_hrd_ubah_by, pl_hrd_ubah_pada, pl_hrd_ubah_ringkasan FROM tpengajuan_lembur WHERE pl_tiket = ?').get('LB-001')
+    const hdr = db.prepare('SELECT pl_jenis_kerja, pl_hrd_ubah_pada, pl_hrd_ubah_ringkasan FROM tpengajuan_lembur WHERE pl_tiket = ?').get('LB-001')
     assert.equal(hdr.pl_jenis_kerja, 'Finishing & QC')
-    assert.equal(hdr.pl_hrd_ubah_by, 'HRD')
     assert.ok(hdr.pl_hrd_ubah_pada)
     assert.match(hdr.pl_hrd_ubah_ringkasan, /Jenis kerja: Finishing & QC/)
     assert.match(hdr.pl_hrd_ubah_ringkasan, /Rincian lembur diperbarui/)
@@ -266,7 +262,7 @@ test('prosesHrd langsung dari menunggu_atasan mencatat di tpengajuan_approval & 
         aksi: 'tolak',
         alasan: '1',
         catatan: 'Langsung diproses HRD',
-        by: 'HRD',
+        by: 'super',
         niks: ['2001'],
     })
     assert.equal(res.langsung_hrd, true)

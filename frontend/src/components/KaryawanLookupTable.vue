@@ -45,7 +45,7 @@ function go(page: number) {
             </th>
           </tr>
         </thead>
-        <tbody>
+        <tbody :class="{ 'is-loading': lookup.loading && lookup.rows.length }">
           <tr v-for="row in lookup.rows" :key="row.Nik ?? row.KodeAbsensi" :tabindex="isSelectable(row) ? 0 : -1" :aria-disabled="!isSelectable(row)" :class="{ 'unselectable-row': !isSelectable(row) }" @click="selectRow(row)" @keydown.enter.prevent="selectRow(row)" @keydown.space.prevent="selectRow(row)">
              <td v-for="key in columns" :key="key"><slot name="cell" :row="row" :column="key">{{ /^(Tgl|Tanggal)/i.test(key) ? formatTanggal(row[key]) : row[key] }}</slot></td>
           </tr>
@@ -70,11 +70,12 @@ function go(page: number) {
 
 <style scoped>
 .employee-lookup { color: var(--ds-text); font-size: 11px; }
-.lookup-scroll { max-height: 45vh; overflow: auto; border: 1px solid var(--ds-border); }
+.lookup-scroll { height: 45vh; min-height: 260px; overflow: auto; border: 1px solid var(--ds-border); }
 table { width: 100%; border-collapse: separate; border-spacing: 0; }
 th { position: sticky; top: 0; z-index: 1; background: var(--ds-surface-inset); min-width: 100px; }
 th, td { padding: 6px; text-align: left; border-bottom: 1px solid var(--ds-border-light); }
 td { background: var(--ds-surface-raised); }
+tbody.is-loading { opacity: 0.55; transition: opacity 0.12s ease; }
 tbody tr:not(.state) { cursor: pointer; }
 tbody tr:not(.state):is(:hover, :focus) td { background: var(--ds-primary-50); }
 tbody tr.unselectable-row { cursor: not-allowed; }

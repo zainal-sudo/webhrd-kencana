@@ -209,6 +209,7 @@ const routes = [
   { path: "/laporan/detail-lembur", component: () => import("@/views/laporan/DetailLemburView.vue"), meta: { requiresAuth: true, title: "Detail Lembur", form: "frmLapDetailLembur" } },
   /* Indikasi lembur double — hak akses mengikuti Detail Lembur. */
   { path: "/laporan/lembur-double", component: () => import("@/views/laporan/LemburDoubleView.vue"), meta: { requiresAuth: true, title: "Detail Lembur Double", form: "frmLapDetailLembur" } },
+  { path: "/laporan/foto-login", component: () => import("@/views/laporan/FotoLoginView.vue"), meta: { requiresAuth: true, title: "SIP Login", form: "frmFotoLogin" } },
 
   /* ── Penggajian (duplikat Delphi) ── */
   { path: "/gaji/setting", component: () => import("@/views/gaji/SettingGajiView.vue"), meta: { requiresAuth: true, title: "Setting Gaji", form: "frmSettingGaji" } },

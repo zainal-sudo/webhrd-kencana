@@ -1,6 +1,8 @@
 import pool from '../../config/database.js'
 import { success, error, paginated } from '../../helpers/response.js'
 import { buildOrderBy, applyAllColumnFilters } from '../../helpers/browse.js'
+import { cekHak } from '../../middleware/permission.js'
+import { labelStatusFotoLogin } from '../laporan/fotoLoginController.js'
 import {
     telusuriRantaiTiket,
     susunTahapanDinamis,
@@ -36,6 +38,101 @@ function tanggalTeks(v) {
 
 function jamTeks(v) {
     return v ? String(v).slice(0, 8) : null
+}
+
+function menitDariJam(v) {
+    const m = /^(\d{2}):(\d{2})/.exec(String(v || '').trim())
+    return m ? Number(m[1]) * 60 + Number(m[2]) : null
+}
+
+function formatDurasiMenit(total) {
+    const m = Math.max(0, Math.round(total))
+    const jam = Math.floor(m / 60)
+    const sisa = m % 60
+    if (jam > 0 && sisa > 0) return `${jam} jam ${sisa} menit`
+    if (jam > 0) return `${jam} jam`
+    return `${sisa} menit`
+}
+
+/**
+ * Cek ketidaksesuaian jam mulai lembur terhadap jam pulang shift tiap NIK
+ * (patokan: tabsensi.keluar, fallback tkaryawanjadwal -> tjadwal.jd_jamakhir terdekat).
+ * Mengembalikan Map<nik, string[]> pesan peringatan.
+ */
+async function hitungPeringatanJamShift(conn, detailRows) {
+    const hasil = new Map()
+    const niks = [...new Set(detailRows.map((d) => String(d.nik || '').trim()).filter(Boolean))]
+    const tgls = [...new Set(detailRows.map((d) => tanggalTeks(d.tanggal)).filter(Boolean))]
+    if (!niks.length || !tgls.length) return hasil
+
+    const [absRows] = await conn.query(
+        `SELECT k.kar_Nik AS nik, DATE_FORMAT(a.tanggal, '%Y-%m-%d') AS tanggal,
+                TIME_FORMAT(a.keluar, '%H:%i') AS keluar
+         FROM tabsensi a
+         INNER JOIN tkaryawan k ON k.kar_kode_absensi = a.nik
+         WHERE k.kar_Nik IN (?) AND a.tanggal IN (?)`,
+        [niks, tgls]
+    )
+    const absMap = new Map()
+    for (const r of absRows) {
+        if (r.keluar && r.keluar !== '00:00') absMap.set(`${r.nik}|${r.tanggal}`, r.keluar)
+    }
+
+    const [jdRows] = await conn.query(
+        `SELECT kj.karj_nik AS nik, TIME_FORMAT(j.jd_jamakhir, '%H:%i') AS jam_akhir
+         FROM tkaryawanjadwal kj
+         INNER JOIN tjadwal j ON j.jd_id = kj.karj_jd_id
+         WHERE kj.karj_nik IN (?)`,
+        [niks]
+    )
+    const jdMap = new Map()
+    for (const r of jdRows) {
+        if (!r.jam_akhir || r.jam_akhir === '00:00') continue
+        const key = String(r.nik)
+        if (!jdMap.has(key)) jdMap.set(key, [])
+        jdMap.get(key).push(r.jam_akhir)
+    }
+
+    const multiTgl = tgls.length > 1
+    for (const d of detailRows) {
+        if (Number(d.hari_libur) === 1) continue
+        const nik = String(d.nik || '').trim()
+        const tgl = tanggalTeks(d.tanggal)
+        const jm = jamTeks(d.jam_mulai)?.slice(0, 5)
+        const mMulai = menitDariJam(jm)
+        // Lembur sebelum jam 12 dianggap lembur pagi sebelum shift, bukan sesudah pulang shift.
+        if (mMulai === null || mMulai < 12 * 60) continue
+
+        let jamPulang = absMap.get(`${nik}|${tgl}`) || null
+        if (!jamPulang) {
+            const shifts = jdMap.get(nik) || []
+            if (shifts.length === 1) {
+                jamPulang = shifts[0]
+            } else if (shifts.length > 1) {
+                let best = null
+                let bestDiff = Infinity
+                for (const s of shifts) {
+                    const ms = menitDariJam(s)
+                    if (ms === null) continue
+                    const diff = Math.abs(ms - mMulai)
+                    if (diff < bestDiff) {
+                        bestDiff = diff
+                        best = s
+                    }
+                }
+                jamPulang = best
+            }
+        }
+        const mPulang = menitDariJam(jamPulang)
+        if (mPulang === null || mMulai >= mPulang) continue
+
+        const selisih = mPulang - mMulai
+        const prefix = multiTgl && tgl ? `${tgl.slice(8, 10)}/${tgl.slice(5, 7)}: ` : ''
+        const teks = `${prefix}Jam pulang shift ${jamPulang}, lembur mulai ${jm} (kurang ${formatDurasiMenit(selisih)})`
+        if (!hasil.has(nik)) hasil.set(nik, [])
+        hasil.get(nik).push(teks)
+    }
+    return hasil
 }
 
 function periode(req) {
@@ -97,6 +194,9 @@ const IJIN_LAMPIRAN_SQL =
     "CASE WHEN EXISTS(SELECT 1 FROM tpengajuan_ijin_lampiran_link l WHERE l.pj_tiket = h.pj_tiket) THEN 'Ada' ELSE 'Tidak Ada' END"
 const IJIN_STATUS_RANK_SQL = statusRankSql('h.pj_status', 'h.pj_approver_nik')
 
+const DEPARTEMEN_SQL = "COALESCE(NULLIF(dep.dep_nama, ''), k.kar_dep_kode, '')"
+const DEPARTEMEN_RIWAYAT_SQL = "COALESCE(NULLIF(dep.dep_nama, ''), kk.kar_dep_kode, '')"
+
 const IJIN_COLUMNS = {
     Tiket: 'h.pj_tiket',
     Tanggal: 'h.pj_ij_tanggal',
@@ -104,6 +204,7 @@ const IJIN_COLUMNS = {
     Nik: 'h.pj_pengaju_nik',
     Nama: 'k.kar_nama',
     Pabrik: 'k.kar_pab_kode',
+    Departemen: DEPARTEMEN_SQL,
     Alasan: 'h.pj_alasan',
     Jml_Nik: '(SELECT COUNT(*) FROM tpengajuan_ijin_dtl d WHERE d.pj_tiket = h.pj_tiket)',
     Jml_Lampiran: '(SELECT COUNT(*) FROM tpengajuan_ijin_lampiran_link l WHERE l.pj_tiket = h.pj_tiket)',
@@ -117,7 +218,7 @@ const IJIN_SORT_COLUMNS = {
     Status_Label: IJIN_STATUS_RANK_SQL,
 }
 const IJIN_FILTER_OPTS = {
-    stringColumns: new Set(['Tiket', 'Jenis_Ijin', 'Nik', 'Nama', 'Pabrik', 'Alasan', 'Lampiran', 'Status', 'Status_Label']),
+    stringColumns: new Set(['Tiket', 'Jenis_Ijin', 'Nik', 'Nama', 'Pabrik', 'Departemen', 'Alasan', 'Lampiran', 'Status', 'Status_Label']),
     numberColumns: new Set(['Jml_Nik', 'Jml_Lampiran']),
 }
 const IJIN_RIWAYAT_COLUMNS = {
@@ -127,13 +228,14 @@ const IJIN_RIWAYAT_COLUMNS = {
     Nik: 'pa.pa_nik',
     Nama: 'kk.kar_nama',
     Pabrik: 'kk.kar_pab_kode',
+    Departemen: DEPARTEMEN_RIWAYAT_SQL,
     Status: "CASE WHEN pa.pa_status = 1 THEN 'diterima' WHEN pa.pa_status = 3 THEN 'dibatalkan' ELSE 'ditolak' END",
     Status_Label: "CASE WHEN pa.pa_status = 1 THEN 'Diterima' WHEN pa.pa_status = 3 THEN 'Dibatalkan' ELSE 'Ditolak' END",
     Alasan_HRD: 'pa.pa_alasan',
     Pada_HRD: "DATE_FORMAT(pa.pa_pada, '%Y-%m-%d %H:%i:%s')",
 }
 const IJIN_RIWAYAT_FILTER_OPTS = {
-    stringColumns: new Set(['Tiket', 'Jenis_Ijin', 'Nik', 'Nama', 'Pabrik', 'Status', 'Status_Label', 'Alasan_HRD']),
+    stringColumns: new Set(['Tiket', 'Jenis_Ijin', 'Nik', 'Nama', 'Pabrik', 'Departemen', 'Status', 'Status_Label', 'Alasan_HRD']),
 }
 
 const LEMBUR_STATUS_RANK_SQL = statusRankSql('h.pl_status', 'h.pl_approver_nik')
@@ -153,6 +255,7 @@ const LEMBUR_COLUMNS = {
     Nik: 'h.pl_pengaju_nik',
     Nama: 'k.kar_nama',
     Pabrik: PABRIK_LEMBUR_SQL,
+    Departemen: DEPARTEMEN_SQL,
     Jenis_Kerja: JENIS_KERJA_LEMBUR_SQL,
     Panggilan: jenisLemburSql(),
     Jml_Nik: '(SELECT COUNT(DISTINCT d.pl_nik) FROM tpengajuan_lembur_dtl d WHERE d.pl_tiket = h.pl_tiket)',
@@ -166,7 +269,7 @@ const LEMBUR_SORT_COLUMNS = {
     Status_Label: LEMBUR_STATUS_RANK_SQL,
 }
 const LEMBUR_FILTER_OPTS = {
-    stringColumns: new Set(['Tiket', 'Nik', 'Nama', 'Pabrik', 'Jenis_Kerja', 'Panggilan', 'Status', 'Status_Label']),
+    stringColumns: new Set(['Tiket', 'Nik', 'Nama', 'Pabrik', 'Departemen', 'Jenis_Kerja', 'Panggilan', 'Status', 'Status_Label']),
     numberColumns: new Set(['Jml_Nik', 'Jml_Baris']),
 }
 const LEMBUR_RIWAYAT_COLUMNS = {
@@ -175,6 +278,7 @@ const LEMBUR_RIWAYAT_COLUMNS = {
     Nik: 'pa.pa_nik',
     Nama: 'kk.kar_nama',
     Pabrik: PABRIK_LEMBUR_RIWAYAT_SQL,
+    Departemen: DEPARTEMEN_RIWAYAT_SQL,
     Bagian: 'h.pl_bagian',
     Jenis_Kerja: JENIS_KERJA_LEMBUR_SQL,
     Panggilan: jenisLemburSql('d.pl_nik = pa.pa_nik'),
@@ -184,7 +288,7 @@ const LEMBUR_RIWAYAT_COLUMNS = {
     Pada_HRD: "DATE_FORMAT(pa.pa_pada, '%Y-%m-%d %H:%i:%s')",
 }
 const LEMBUR_RIWAYAT_FILTER_OPTS = {
-    stringColumns: new Set(['Tiket', 'Nik', 'Nama', 'Pabrik', 'Bagian', 'Jenis_Kerja', 'Panggilan', 'Status', 'Status_Label', 'Alasan_HRD']),
+    stringColumns: new Set(['Tiket', 'Nik', 'Nama', 'Pabrik', 'Departemen', 'Bagian', 'Jenis_Kerja', 'Panggilan', 'Status', 'Status_Label', 'Alasan_HRD']),
 }
 
 async function jawabDistinct(res, from, where, params, query, columns, filterOpts) {
@@ -257,6 +361,7 @@ export const listIjin = async (req, res, next) => {
                 ) pa
                 INNER JOIN tpengajuan_ijin h ON h.pj_tiket = pa.pa_tiket
                 LEFT JOIN tkaryawan kk ON kk.kar_Nik = pa.pa_nik
+                LEFT JOIN tdepartemen dep ON dep.dep_kode = kk.kar_dep_kode
                 LEFT JOIN tjenisijin ji ON ji.ji_id = h.pj_ji_id`
             if (await jawabDistinct(res, from, where, params, req.query, IJIN_RIWAYAT_COLUMNS, IJIN_RIWAYAT_FILTER_OPTS)) {
                 return
@@ -278,6 +383,7 @@ export const listIjin = async (req, res, next) => {
                         pa.pa_nik AS Nik,
                         kk.kar_nama AS Nama,
                         kk.kar_pab_kode AS Pabrik,
+                        ${DEPARTEMEN_RIWAYAT_SQL} AS Departemen,
                         h.pj_alasan AS Alasan,
                         CASE WHEN pa.pa_status = 1 THEN 'diterima' WHEN pa.pa_status = 3 THEN 'dibatalkan' ELSE 'ditolak' END AS Status,
                         pa.pa_alasan AS Alasan_HRD,
@@ -330,6 +436,7 @@ export const listIjin = async (req, res, next) => {
 
         const from = `FROM tpengajuan_ijin h
             INNER JOIN tkaryawan k ON k.kar_Nik = h.pj_pengaju_nik
+            LEFT JOIN tdepartemen dep ON dep.dep_kode = k.kar_dep_kode
             LEFT JOIN tjenisijin ji ON ji.ji_id = h.pj_ji_id`
 
         if (await jawabDistinct(res, from, where, params, req.query, IJIN_COLUMNS, IJIN_FILTER_OPTS)) {
@@ -358,6 +465,7 @@ export const listIjin = async (req, res, next) => {
                     h.pj_pengaju_nik AS Nik,
                     k.kar_nama AS Nama,
                     k.kar_pab_kode AS Pabrik,
+                    ${DEPARTEMEN_SQL} AS Departemen,
                     h.pj_alasan AS Alasan,
                     h.pj_status AS Status,
                     (h.pj_status = 'menunggu_atasan' AND h.pj_approver_nik IS NULL) AS Tanpa_Atasan,
@@ -434,7 +542,8 @@ export const listLembur = async (req, res, next) => {
                     WHERE h2.pl_status = 'dibatalkan'
                 ) pa
                 INNER JOIN tpengajuan_lembur h ON h.pl_tiket = pa.pa_tiket
-                LEFT JOIN tkaryawan kk ON kk.kar_Nik = pa.pa_nik`
+                LEFT JOIN tkaryawan kk ON kk.kar_Nik = pa.pa_nik
+                LEFT JOIN tdepartemen dep ON dep.dep_kode = kk.kar_dep_kode`
             if (await jawabDistinct(res, from, where, params, req.query, LEMBUR_RIWAYAT_COLUMNS, LEMBUR_RIWAYAT_FILTER_OPTS)) {
                 return
             }
@@ -451,6 +560,7 @@ export const listLembur = async (req, res, next) => {
                         h.pl_tiket AS Tiket,
                         ${TGL_LEMBUR_SQL} AS Tanggal,
                         ${PABRIK_LEMBUR_RIWAYAT_SQL} AS Pabrik,
+                        ${DEPARTEMEN_RIWAYAT_SQL} AS Departemen,
                         h.pl_bagian AS Bagian,
                         ${JENIS_KERJA_LEMBUR_SQL} AS Jenis_Kerja,
                         ${jenisLemburSql('d.pl_nik = pa.pa_nik')} AS Panggilan,
@@ -505,7 +615,8 @@ export const listLembur = async (req, res, next) => {
         }
 
         const from = `FROM tpengajuan_lembur h
-            INNER JOIN tkaryawan k ON k.kar_Nik = h.pl_pengaju_nik`
+            INNER JOIN tkaryawan k ON k.kar_Nik = h.pl_pengaju_nik
+            LEFT JOIN tdepartemen dep ON dep.dep_kode = k.kar_dep_kode`
 
         if (await jawabDistinct(res, from, where, params, req.query, LEMBUR_COLUMNS, LEMBUR_FILTER_OPTS)) {
             return
@@ -531,6 +642,7 @@ export const listLembur = async (req, res, next) => {
                     h.pl_pengaju_nik AS Nik,
                     k.kar_nama AS Nama,
                     ${PABRIK_LEMBUR_SQL} AS Pabrik,
+                    ${DEPARTEMEN_SQL} AS Departemen,
                     h.pl_bagian AS Bagian,
                     ${JENIS_KERJA_LEMBUR_SQL} AS Jenis_Kerja,
                     ${jenisLemburSql()} AS Panggilan,
@@ -744,6 +856,47 @@ async function ambilIzinLainHris(tiket, niks, tanggal, tanggal2, namaMap) {
     return hasil
 }
 
+/**
+ * Ambil metadata verifikasi foto login dari sesi saat pengaju mengirim pengajuan.
+ * Opsi B (Ketat): URL foto hanya diberikan jika user HRIS punya hak `View` ke `frmFotoLogin`.
+ */
+async function ambilVerifikasiLoginPengaju(lvId, userKode) {
+    const id = Number(lvId || 0)
+    if (!id) return null
+    try {
+        const [rows] = await pool.query(
+            `SELECT lv_id,
+                    DATE_FORMAT(lv_waktu_login, '%Y-%m-%d %H:%i:%s') AS waktu_login,
+                    lv_status AS status,
+                    lv_alasan_lewati AS alasan_lewati,
+                    (lv_foto_blob IS NOT NULL) AS ada_foto,
+                    DATE_FORMAT(lv_foto_dihapus_pada, '%Y-%m-%d %H:%i:%s') AS foto_dihapus_pada,
+                    lv_foto_dihapus_oleh AS foto_dihapus_oleh
+             FROM tlogin_verifikasi
+             WHERE lv_id = ? LIMIT 1`,
+            [id]
+        )
+        if (!rows.length) return null
+        const r = rows[0]
+        const adaFoto = Number(r.ada_foto) === 1
+        const bolehLihatFoto = userKode ? await cekHak(userKode, 'frmFotoLogin', 'view') : false
+        return {
+            id: Number(r.lv_id),
+            waktu_login: r.waktu_login,
+            status: r.status,
+            status_label: labelStatusFotoLogin(r.status),
+            alasan_lewati: r.alasan_lewati || null,
+            ada_foto: adaFoto,
+            foto_dihapus_pada: r.foto_dihapus_pada || null,
+            foto_dihapus_oleh: r.foto_dihapus_oleh || null,
+            boleh_lihat_foto: bolehLihatFoto,
+            foto_url: bolehLihatFoto && adaFoto ? `/laporan/foto-login/${r.lv_id}/foto` : null,
+        }
+    } catch {
+        return null
+    }
+}
+
 export const detailIjin = async (req, res, next) => {
     try {
         const tiket = String(req.params.tiket || '').trim()
@@ -842,13 +995,16 @@ export const detailIjin = async (req, res, next) => {
         const ringkasan = ringkasanHrd(karyawan)
         const niksIjin = karyawan.map((k) => String(k.nik))
         const namaIjinMap = new Map(karyawan.map((k) => [String(k.nik), k.nama || String(k.nik)]))
-        const izinLain = await ambilIzinLainHris(
-            tiket,
-            niksIjin,
-            tanggalTeks(h.pj_ij_tanggal),
-            tanggalTeks(h.pj_ij_tanggal2),
-            namaIjinMap
-        )
+        const [izinLain, verifikasiLogin] = await Promise.all([
+            ambilIzinLainHris(
+                tiket,
+                niksIjin,
+                tanggalTeks(h.pj_ij_tanggal),
+                tanggalTeks(h.pj_ij_tanggal2),
+                namaIjinMap
+            ),
+            ambilVerifikasiLoginPengaju(h.pj_login_verifikasi_id, req.user?.user),
+        ])
 
         success(res, {
             jenis: 'ijin',
@@ -876,7 +1032,7 @@ export const detailIjin = async (req, res, next) => {
             batal_alasan: batalRows[0]?.alasan || null,
             batal_pada: batalRows[0]?.pada || null,
             diedit_pada: h.pj_diedit_pada || null,
-            hrd_ubah_by: h.pj_hrd_ubah_by || null,
+            hrd_ubah_by: h.pj_hrd_ubah_pada ? 'HRD' : null,
             hrd_ubah_pada: h.pj_hrd_ubah_pada || null,
             hrd_ubah_ringkasan: h.pj_hrd_ubah_ringkasan || null,
             approver_nik: h.pj_approver_nik || null,
@@ -888,6 +1044,7 @@ export const detailIjin = async (req, res, next) => {
             keputusan,
             karyawan,
             izin_lain: izinLain,
+            verifikasi_login: verifikasiLogin,
             lampiran: lampiranRows[0].map((r) => ({
                 ...r,
                 url: `/transaksi/pengajuan-mobile/ijin/lampiran/${r.id}`,
@@ -920,6 +1077,7 @@ export const detailLembur = async (req, res, next) => {
             `SELECT d.pl_nik AS nik, d.pl_tanggal AS tanggal,
                     d.pl_jammulai AS jam_mulai, d.pl_jamakhir AS jam_akhir,
                     d.pl_keterangan AS keterangan, d.pl_panggilan AS panggilan,
+                    d.pl_hari_libur AS hari_libur,
                     d.pl_lem_nomor AS nomor_dokumen,
                     k.kar_nama AS nama, k.kar_bagian AS bagian, j.jab_nama AS jabatan
              FROM tpengajuan_lembur_dtl d
@@ -951,14 +1109,19 @@ export const detailLembur = async (req, res, next) => {
                 jam_akhir: jamTeks(d.jam_akhir),
                 keterangan: d.keterangan || '',
                 panggilan: Number(d.panggilan) === 1,
+                hari_libur: Number(d.hari_libur) === 1,
                 nomor_dokumen: d.nomor_dokumen || null,
             })
         }
 
-        const [namaMap, rantaiInfo] = await Promise.all([
+        const [namaMap, rantaiInfo, peringatanShiftMap] = await Promise.all([
             petaNama(pool, [h.pl_pengaju_nik, h.pl_approver_nik]),
             telusuriRantaiTiket(pool, h.pl_pengaju_nik, [...peta.keys()]),
+            hitungPeringatanJamShift(pool, detailRows),
         ])
+        for (const [nikKey, item] of peta) {
+            item.peringatan_jam = peringatanShiftMap.get(nikKey) || []
+        }
         for (const n of rantaiInfo.rantai) {
             if (n.nik && !namaMap.has(n.nik)) namaMap.set(n.nik, n.nama)
         }
@@ -1008,6 +1171,11 @@ export const detailLembur = async (req, res, next) => {
             ...new Set(detailRows.map((d) => String(d.keterangan || '').trim()).filter(Boolean)),
         ].join('; ')
 
+        const verifikasiLogin = await ambilVerifikasiLoginPengaju(
+            h.pl_login_verifikasi_id,
+            req.user?.user
+        )
+
         success(res, {
             jenis: 'lembur',
             tiket,
@@ -1029,7 +1197,7 @@ export const detailLembur = async (req, res, next) => {
             batal_alasan: batalRows[0]?.alasan || null,
             batal_pada: batalRows[0]?.pada || null,
             diedit_pada: h.pl_diedit_pada || null,
-            hrd_ubah_by: h.pl_hrd_ubah_by || null,
+            hrd_ubah_by: h.pl_hrd_ubah_pada ? 'HRD' : null,
             hrd_ubah_pada: h.pl_hrd_ubah_pada || null,
             hrd_ubah_ringkasan: h.pl_hrd_ubah_ringkasan || null,
             approver_nik: h.pl_approver_nik || null,
@@ -1040,6 +1208,7 @@ export const detailLembur = async (req, res, next) => {
             tahapan,
             keputusan,
             karyawan,
+            verifikasi_login: verifikasiLogin,
             lampiran: [],
         })
     } catch (err) {

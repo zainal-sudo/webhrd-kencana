@@ -2,6 +2,7 @@ import pool from '../../config/database.js'
 import { success, error, paginated } from '../../helpers/response.js'
 import { buildOrderBy, applyAllColumnFilters } from '../../helpers/browse.js'
 import { sendExcel } from '../../helpers/excel.js'
+import { SQL_SPL_PAGI_MULTI_SHIFT } from '../../helpers/absensiSplPagi.js'
 import { formatTanggal } from '../../helpers/tanggal.js'
 import { denganKunciNomor, nomorDokumenBerikut } from '../../helpers/nomor.js'
 
@@ -223,7 +224,8 @@ const TL_FROM = `FROM tabsensi a
     LEFT JOIN tjenisijin ji ON ji.ji_id = i.ij_ji_id`
 
 const TL_BASE = ` WHERE a.status = 2 AND DAYNAME(a.tanggal) <> 'Sunday'
-    AND k.kar_status_aktif = 1 AND a.tanggal BETWEEN ? AND ?`
+    AND k.kar_status_aktif = 1 AND a.tanggal BETWEEN ? AND ?
+    AND NOT ${SQL_SPL_PAGI_MULTI_SHIFT}`
 
 const TL_SELECT = `SELECT ${Object.entries(TL_COLUMNS)
     .map(([alias, expr]) => `${expr} AS \`${alias}\``)

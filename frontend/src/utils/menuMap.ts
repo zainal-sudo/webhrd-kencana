@@ -98,6 +98,7 @@ export const MENU_MAP: Record<string, MenuDef & { grup: keyof typeof GRUP }> = {
   frmLapHasilpekerjaan: { grup: "laporan", path: "/laporan/hasil-pekerjaan", label: "Hasil Pekerjaan", icon: "workspace_premium", ready: false },
   frmLapProduktivitas: { grup: "laporan", path: "/laporan/produktivitas", label: "Produktivitas", icon: "trending_up", ready: false },
   frmLapAkhirTahun: { grup: "laporan", path: "/laporan/akhir-tahun", label: "Laporan Akhir Tahun", icon: "celebration", ready: true },
+  frmFotoLogin: { grup: "laporan", path: "/laporan/foto-login", label: "SIP Login", icon: "photo_camera", ready: true },
 
   /* ── Penggajian ── */
   frmSettingGaji: { grup: "gaji", path: "/gaji/setting", label: "Setting Gaji", icon: "monetization_on", ready: true },

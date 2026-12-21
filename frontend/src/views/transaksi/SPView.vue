@@ -1,8 +1,12 @@
 <script setup lang="ts">
 import BaseBrowse from "@/components/BaseBrowse.vue";
+import KaryawanLookupTable from "@/components/KaryawanLookupTable.vue";
+import { useKaryawanLookup } from "@/composables/useKaryawanLookup";
+import { useDialogFocus } from "@/composables/useDialogFocus";
+import { useLiveSearch } from "@/composables/useLiveSearch";
 import type { BrowseColumn } from "@/types";
 import { firstDayOfMonth, formatTanggal } from "@/utils/format";
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { useToast } from "vue-toastification";
 import { api, getErrorMessage } from "@/api/axios";
 
@@ -34,11 +38,57 @@ const columns: BrowseColumn[] = [
 
 const suratOpen = ref(false);
 const surat = ref<Record<string, any> | null>(null);
+const pemberiOverride = ref<{ nik: string; nama: string; jabatan: string } | null>(null);
+
+const pemberiNama = computed(() =>
+  pemberiOverride.value ? pemberiOverride.value.nama : (surat.value?.nama_atasan ?? "")
+);
+const pemberiJabatan = computed(() =>
+  pemberiOverride.value ? pemberiOverride.value.jabatan : (surat.value?.jab_atasan ?? "")
+);
+
+const karyawanLookup = useKaryawanLookup("/transaksi/sp/karyawan");
+const cariPemberiOpen = ref(false);
+const cariPemberiLoading = ref(false);
+const kataCariPemberi = ref("");
+
+async function cariPemberi() {
+  cariPemberiLoading.value = true;
+  try {
+    await karyawanLookup.search(kataCariPemberi.value);
+  } catch (e) {
+    toast.error(getErrorMessage(e, "Gagal mencari karyawan"));
+  } finally {
+    cariPemberiLoading.value = false;
+  }
+}
+
+async function bukaCariPemberi() {
+  kataCariPemberi.value = "";
+  cariPemberiOpen.value = true;
+  await cariPemberi();
+}
+
+function pilihPemberi(row: Record<string, any>) {
+  pemberiOverride.value = {
+    nik: String(row.Nik ?? ""),
+    nama: String(row.Nama ?? ""),
+    jabatan: String(row.Jabatan ?? ""),
+  };
+  cariPemberiOpen.value = false;
+}
+
+const liveSearchPemberi = useLiveSearch(cariPemberi, {
+  enabled: () => cariPemberiOpen.value,
+  invalidate: () => karyawanLookup.invalidate(),
+});
+const cariPemberiInput = useDialogFocus(() => cariPemberiOpen.value);
 
 async function cetak(row: Record<string, any>) {
   try {
     const { data } = await api.get("/transaksi/sp/surat", { params: { nomor: row.Nomor } });
     surat.value = data.data;
+    pemberiOverride.value = null;
     suratOpen.value = true;
   } catch (e) {
     toast.error(getErrorMessage(e, "Gagal memuat surat SP"));
@@ -124,7 +174,7 @@ function printSurat() {
   <table class="ttd">
     <tr><td class="peran">Karyawan yang Bersangkutan,</td><td class="peran">Yang Memberi Peringatan,</td><td class="peran">Mengetahui,</td></tr>
     <tr><td class="spasi"></td><td class="spasi"></td><td class="spasi"></td></tr>
-    <tr><td><div class="nama">${up(s.kar_nama)}</div><div class="jab">${up(s.jab_nama)}</div></td><td><div class="nama">${up(s.nama_atasan)}</div><div class="jab">${up(s.jab_atasan)}</div></td><td><div class="nama">ANDI WAHYU NUGROHO</div><div class="jab">HRD</div></td></tr>
+    <tr><td><div class="nama">${up(s.kar_nama)}</div><div class="jab">${up(s.jab_nama)}</div></td><td><div class="nama">${up(pemberiNama.value)}</div><div class="jab">${up(pemberiJabatan.value)}</div></td><td><div class="nama">ANDI WAHYU NUGROHO</div><div class="jab">HRD</div></td></tr>
   </table>
   <script>
     var percobaan = 0;
@@ -170,6 +220,29 @@ function printSurat() {
           <v-btn icon="close" size="small" variant="text" @click="suratOpen = false" />
         </div>
       </v-card-title>
+      <div v-if="surat" class="pemberi-bar">
+        <div class="pemberi-info">
+          <span class="pemberi-lbl">Yang Memberi Peringatan:</span>
+          <b>{{ up(pemberiNama) || "—" }}</b>
+          <span v-if="pemberiJabatan" class="pemberi-jab">({{ up(pemberiJabatan) }})</span>
+          <span v-if="!pemberiOverride" class="pemberi-tag">Atasan langsung</span>
+        </div>
+        <div class="pemberi-aksi">
+          <button class="btn-pemberi btn-pemberi-primary" type="button" @click="bukaCariPemberi">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M16 3l4 4-4 4" /><path d="M20 7H4" />
+              <path d="M8 21l-4-4 4-4" /><path d="M4 17h16" />
+            </svg>
+            <span>Ganti</span>
+          </button>
+          <button v-if="pemberiOverride" class="btn-pemberi" type="button" @click="pemberiOverride = null">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" />
+            </svg>
+            <span>Reset ke Atasan</span>
+          </button>
+        </div>
+      </div>
       <v-card-text v-if="surat" class="kertas">
         <div class="print-hint">
           Saat dialog Print muncul pilih: <b>Destination</b> printer kertas A4, <b>Margins = Default</b>,
@@ -198,10 +271,33 @@ function printSurat() {
           <tr><td class="spasi"></td><td class="spasi"></td><td class="spasi"></td></tr>
           <tr>
             <td><div class="nama">{{ up(surat.kar_nama) }}</div><div class="jab">{{ up(surat.jab_nama) }}</div></td>
-            <td><div class="nama">{{ up(surat.nama_atasan) }}</div><div class="jab">{{ up(surat.jab_atasan) }}</div></td>
+            <td><div class="nama">{{ up(pemberiNama) }}</div><div class="jab">{{ up(pemberiJabatan) }}</div></td>
             <td><div class="nama">ANDI WAHYU NUGROHO</div><div class="jab">HRD</div></td>
           </tr>
         </table>
+      </v-card-text>
+    </v-card>
+  </v-dialog>
+  <v-dialog v-model="cariPemberiOpen" max-width="760" scrollable>
+    <v-card rounded="false">
+      <v-card-title class="dlg-head">
+        <span>Pilih Yang Memberi Peringatan</span>
+        <v-btn icon="close" size="small" variant="text" @click="cariPemberiOpen = false" />
+      </v-card-title>
+      <v-card-text class="dlg-body">
+        <div class="cari-bar">
+          <input
+            ref="cariPemberiInput"
+            v-model="kataCariPemberi"
+            placeholder="Cari NIK / nama / jabatan / bagian / pabrik..."
+            @input="liveSearchPemberi.schedule"
+            @keyup.enter="liveSearchPemberi.run"
+          />
+          <button class="btn-pemberi btn-pemberi-primary" type="button" :disabled="cariPemberiLoading" @click="liveSearchPemberi.run">
+            {{ cariPemberiLoading ? "Mencari..." : "Cari" }}
+          </button>
+        </div>
+        <KaryawanLookupTable :lookup="karyawanLookup" :columns="['Nik', 'Nama', 'Jabatan', 'Bagian', 'Pabrik', 'Status']" @select="pilihPemberi" />
       </v-card-text>
     </v-card>
   </v-dialog>
@@ -210,6 +306,22 @@ function printSurat() {
 <style scoped>
 .dlg-head { display: flex; justify-content: space-between; align-items: center; font-size: 13px; font-weight: 800; padding: 8px 12px; background: var(--ds-surface-variant, #e0e4ea); }
 .dlg-aksi { display: flex; align-items: center; gap: 6px; }
+.pemberi-bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding: 7px 12px; background: #f4f7fb; border-bottom: 1px solid var(--ds-border, #b0b8c4); font-size: 12px; }
+.pemberi-info { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: #1b2d4a; }
+.pemberi-lbl { color: #5a6a7e; font-weight: 600; }
+.pemberi-jab { color: #5a6a7e; font-size: 11px; }
+.pemberi-tag { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: #e3ebf7; color: #2c4472; }
+.pemberi-aksi { display: flex; align-items: center; gap: 8px; }
+.btn-pemberi { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 13px; border: 1px solid var(--ds-border, #c4cad3); border-radius: 8px; background: #fff; font-family: "Plus Jakarta Sans", sans-serif; font-size: 12px; font-weight: 600; cursor: pointer; color: #1b2d4a; transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease, transform 0.1s ease; }
+.btn-pemberi:hover:not(:disabled) { background: #f2f5fb; border-color: var(--ds-primary-200, #9aaad0); color: var(--ds-primary, #3b5998); box-shadow: 0 1px 4px rgb(59 89 152 / 12%); }
+.btn-pemberi:active:not(:disabled) { transform: translateY(1px); box-shadow: none; }
+.btn-pemberi-primary { background: var(--ds-primary, #3b5998); border-color: var(--ds-primary, #3b5998); color: #fff; }
+.btn-pemberi-primary:hover:not(:disabled) { background: var(--ds-primary-dark, #2c4472); border-color: var(--ds-primary-dark, #2c4472); color: #fff; box-shadow: 0 2px 8px rgb(44 68 114 / 24%); }
+.btn-pemberi:disabled { opacity: 0.6; cursor: not-allowed; }
+.dlg-body { background: #fff; padding: 12px 14px; }
+.cari-bar { display: flex; gap: 8px; margin-bottom: 10px; }
+.cari-bar input { flex: 1; height: 32px; border: 1px solid var(--ds-border, #b0b8c4); border-radius: 8px; padding: 0 10px; font-size: 12px; font-family: "Plus Jakarta Sans", sans-serif; outline: none; transition: border-color 0.15s ease, box-shadow 0.15s ease; }
+.cari-bar input:focus { border-color: var(--ds-primary, #3b5998); box-shadow: 0 0 0 3px rgb(59 89 152 / 12%); }
 /* Kertas surat — meniru SP.fr3 (Arial) */
 .kertas { background: #fff; padding: 1cm; font-family: Arial, sans-serif; font-size: 13px; color: #000; max-width: 210mm; margin: 0 auto; }
 .print-hint { background: #fff8e6; border: 1px solid #d9a441; color: #7a5b16; font-size: 11px; padding: 6px 10px; margin-bottom: 12px; }

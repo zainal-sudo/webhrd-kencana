@@ -301,11 +301,10 @@ export const getAnalisisAbsensi = async (req, res, next) => {
 /**
  * GET /dashboard/sp-terakhir?nik=NNN
  *
- * Rekam jejak punishment seorang NIK: baris SP terbaru di `tsp`
- * (sepanjang riwayat, bukan hanya yang masih aktif). Dipakai modal
- * WhatsApp dashboard untuk membatasi dropdown punishment — karyawan
- * yang sudah pernah dipunished hanya boleh diberi tingkat di atasnya
- * (Pembinaan → SP 1 → SP 2 → SP 3, aturan tingkatan modul SP Delphi).
+ * SP aktif seorang NIK pada hari ini (`sp_periode1 <= CURDATE() <= sp_periode2`,
+ * selaras dengan aturan `ambilSP` di modul SP). Jika masa berlaku sudah habis
+ * (`sp_periode2 < CURDATE()`), dianggap tidak ada SP aktif (`ada: false`) agar
+ * rekomendasi kembali dimulai dari 0 (Pembinaan / rekomendasi dasar).
  *
  * Akses: HRD & SUPER (digardi hanyaHrSuper di dashboardRoutes), karena
  * rekap SP ini dilihat dari dashboard tanpa hak form `frmSP`.
@@ -319,13 +318,15 @@ const REKAM_SP_KE = {
     '3 (Tiga)': { label: 'SP 3', tingkat: 3 },
 }
 
-/** Peta satu baris tsp → { label, tingkat, tanggal, nomor } (label = pilihan modal WA). */
+/** Peta satu baris tsp aktif → { ada, label, tingkat, tanggal, periode2, nomor }. */
 function petakanSp(r) {
     const peta = REKAM_SP_KE[String(r.sp_ke || '').trim()] || { label: String(r.sp_ke || ''), tingkat: 0 }
     return {
+        ada: true,
         label: peta.label,
         tingkat: peta.tingkat,
-        tanggal: String(r.sp_tanggal || '').slice(0, 10),
+        tanggal: String(r.sp_tanggal_fmt || r.sp_tanggal || '').slice(0, 10),
+        periode2: String(r.sp_periode2_fmt || r.sp_periode2 || '').slice(0, 10),
         nomor: String(r.sp_nomor || ''),
     }
 }
@@ -335,17 +336,24 @@ export const getSpTerakhir = async (req, res, next) => {
         const nik = String(req.query.nik || '').trim()
         if (!nik) return error(res, 'NIK wajib diisi', 400)
         const [rows] = await pool.query(
-            `SELECT sp_nomor, sp_ke, sp_tanggal, sp_periode2
-             FROM tsp WHERE sp_nik = ?
-             ORDER BY sp_tanggal DESC, sp_periode2 DESC
+            `SELECT sp_nomor, sp_ke,
+                    DATE_FORMAT(sp_tanggal, '%Y-%m-%d') AS sp_tanggal_fmt,
+                    DATE_FORMAT(sp_periode2, '%Y-%m-%d') AS sp_periode2_fmt
+             FROM tsp
+             WHERE sp_nik = ?
+               AND sp_periode1 <= CURDATE()
+               AND sp_periode2 >= CURDATE()
+             ORDER BY FIELD(sp_ke, '3 (Tiga)', '2 (Dua)', '1 (Satu)', 'Pembinaan') ASC,
+                      sp_periode2 DESC,
+                      sp_tanggal DESC
              LIMIT 1`,
             [nik]
         )
         const r = rows[0]
         if (!r) {
-            return success(res, { nik, ada: false, label: '', tingkat: -1, tanggal: '', nomor: '' })
+            return success(res, { nik, ada: false, label: '', tingkat: -1, tanggal: '', periode2: '', nomor: '' })
         }
-        success(res, { nik, ada: true, ...petakanSp(r) })
+        success(res, { nik, ...petakanSp(r) })
     } catch (err) {
         next(err)
     }
@@ -354,9 +362,9 @@ export const getSpTerakhir = async (req, res, next) => {
 /**
  * POST /dashboard/sp-rekam — body { niks: [..] } (versi batch getSpTerakhir).
  *
- * Rekam jejak punishment untuk banyak NIK sekaligus (dipakai label rekomendasi
- * kartu analisis HR). Baris paling baru per NIK yang menang (masuk ASC, ditimpa
- * berulang). NIK tanpa riwayat tidak dikembalikan = berarti "belum pernah".
+ * SP aktif pada hari ini (`sp_periode1 <= CURDATE() <= sp_periode2`) untuk banyak NIK
+ * sekaligus. Bila ada >1 SP aktif, tingkat tertinggi (lalu masa berlaku terbaru) yang
+ * diambil. NIK tanpa SP aktif tidak dikembalikan = reset dari 0.
  */
 export const getSpRekam = async (req, res, next) => {
     try {
@@ -365,16 +373,23 @@ export const getSpRekam = async (req, res, next) => {
             .map((s) => String(s).trim()).filter(Boolean))]
         if (!niks.length) return error(res, 'Daftar NIK wajib diisi', 400)
         const [rows] = await pool.query(
-            `SELECT sp_nik, sp_ke, sp_tanggal, sp_nomor
-             FROM tsp WHERE sp_nik IN (?)
-             ORDER BY sp_tanggal ASC`,
+            `SELECT sp_nik, sp_ke, sp_nomor,
+                    DATE_FORMAT(sp_tanggal, '%Y-%m-%d') AS sp_tanggal_fmt,
+                    DATE_FORMAT(sp_periode2, '%Y-%m-%d') AS sp_periode2_fmt
+             FROM tsp
+             WHERE sp_nik IN (?)
+               AND sp_periode1 <= CURDATE()
+               AND sp_periode2 >= CURDATE()
+             ORDER BY FIELD(sp_ke, '3 (Tiga)', '2 (Dua)', '1 (Satu)', 'Pembinaan') ASC,
+                      sp_periode2 DESC,
+                      sp_tanggal DESC`,
             [niks]
         )
         const peta = {}
         for (const r of rows) {
             const nik = String(r.sp_nik || '').trim()
-            if (!nik) continue
-            peta[nik] = petakanSp(r)
+            if (!nik || peta[nik]) continue
+            peta[nik] = { nik, ...petakanSp(r) }
         }
         success(res, peta)
     } catch (err) {

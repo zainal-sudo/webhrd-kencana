@@ -31,7 +31,8 @@ const FROM = `FROM tabsensi a
     LEFT JOIN (
         SELECT h.lem_tanggal AS tanggal, d.lemd_kar_nik AS nik,
                h.lem_nomor AS nomor, d.lemd_jammulai AS jam_mulai,
-               d.lemd_jamakhir AS jam_selesai
+               d.lemd_jamakhir AS jam_selesai,
+               COALESCE(d.lemd_hari_libur, 0) AS hari_libur
         FROM tlembur_hdr h
         INNER JOIN tlembur_dtl d ON d.lemd_lem_nomor = h.lem_nomor
     ) s ON s.tanggal = a.tanggal AND s.nik = k.kar_Nik
@@ -53,9 +54,9 @@ export const getLemburHariLiburList = async (req, res, next) => {
         if (!validDate(start) || !validDate(end) || start > end) return error(res, 'Periode tidak valid', 400)
         const page = Math.max(1, parseInt(req.query.page) || 1)
         const perPage = Math.max(1, Math.min(500, parseInt(req.query.per_page) || 50))
-        // EXISTS mencegah penggandaan baris jika tanggal master tercatat berulang.
+        // Tampilkan jika tanggal terdaftar di Master Hari Libur ATAU SPL ditandai Lembur Hari Libur.
         let where = ` WHERE a.tanggal BETWEEN ? AND ?
-            AND EXISTS (SELECT 1 FROM tharilibur hl WHERE hl.hl_tanggal = a.tanggal)
+            AND (EXISTS (SELECT 1 FROM tharilibur hl WHERE hl.hl_tanggal = a.tanggal) OR COALESCE(s.hari_libur, 0) = 1)
             AND (a.scan1 > '00:00:00' OR a.scan2 > '00:00:00')`
         const params = [start, end]
         if (req.query.search) {

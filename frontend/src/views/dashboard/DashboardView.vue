@@ -671,8 +671,8 @@ const waTarget = ref<BarisRekom | null>(null);
 const waPunishment = ref("Pembinaan");
 const waPhone = ref("");
 const waRekomAsal = ref("");
-/** Rekam jejak punishment karyawan (GET /dashboard/sp-terakhir, HRD & SUPER). */
-interface RekamSP { nik: string; ada: boolean; label: string; tingkat: number; tanggal: string; nomor: string; }
+/** Rekam jejak SP aktif karyawan (GET /dashboard/sp-terakhir, HRD & SUPER). */
+interface RekamSP { nik: string; ada: boolean; label: string; tingkat: number; tanggal: string; periode2?: string; nomor: string; }
 const waRiwayat = ref<RekamSP | null>(null);
 const waRiwayatLoading = ref(false);
 /** Peta rekam jejak batch: nik → rekam (dipakai label kartu + modal WA). */
@@ -706,29 +706,46 @@ async function muatRiwayatSp(nik: string) {
   }
 }
 
-/** Muat rekam jejak batch untuk NIK yang belum ada di peta (kartu rekomendasi). */
+/** Muat SP aktif batch untuk NIK yang belum ada di peta (kartu rekomendasi). */
 async function muatRekamBatch(niks: string[]) {
   const perlu = [...new Set(niks.map(String).filter(Boolean))].filter((n) => !(n in mapRekam.value));
   if (!perlu.length) return;
   try {
     const res = await api.post("/dashboard/sp-rekam", { niks: perlu });
-    mapRekam.value = { ...mapRekam.value, ...(res.data?.data || {}) };
+    const diterima: Record<string, RekamSP> = res.data?.data || {};
+    const tambahan: Record<string, RekamSP> = {};
+    for (const n of perlu) {
+      tambahan[n] = diterima[n] || { nik: n, ada: false, label: "", tingkat: -1, tanggal: "", periode2: "", nomor: "" };
+    }
+    mapRekam.value = { ...mapRekam.value, ...tambahan };
   } catch {
     /* Rekaman gagal → label rekomendasi tetap memakai teks lama. */
   }
 }
 
-/* Label rekomendasi kartu = rekomendasi aturan periode ini disesuaikan rekam jejak
-   SP sungguhan (POST /dashboard/sp-rekam) — karyawan yang sudah pernah dipunished
-   hanya bisa tingkatan di atasnya (Pembinaan → SP 1 → SP 2 → SP 3). */
-/** Barku teks statis "(Punishment Terakhir"/"(Sesuai Punishment)" dilepas. */
+/** Peringkat minimal dari teks rekomendasi dasar (mendukung "SP1/SP2" maupun "SP 1"). */
+function tingkatRekomDasar(rekom: string): number {
+  const s = String(rekom || "").trim().toUpperCase();
+  if (s.startsWith("SP3") || s.startsWith("SP 3")) return 3;
+  if (s.startsWith("SP2") || s.startsWith("SP 2")) return 2;
+  if (s.startsWith("SP1") || s.startsWith("SP 1")) return 1;
+  return 0;
+}
+
+/* Label rekomendasi kartu = tingkat tertinggi antara rekomendasi pelanggaran bulan ini
+   dan SP aktif + 1 (POST /dashboard/sp-rekam, hanya SP yang masa berlakunya belum habis). */
 function labelRekom(r: BarisRekom): string {
   const dasar = String(r.rekom || "").split(" (")[0];
   const rekam = mapRekam.value[String(r.Nik || "")];
   if (!rekam?.ada) return dasar;
-  const berikut = PUNISHMENTS[rekam.tingkat + 1];
-  if (!berikut) return `Sudah SP 3 — perlu tindak lanjut lain (${dasar})`;
-  return `${berikut} (terakhir: ${rekam.label})`;
+  const ketAktif = rekam.periode2
+    ? `aktif: ${rekam.label} s.d. ${formatTanggal(rekam.periode2)}`
+    : `aktif: ${rekam.label}`;
+  const minTingkat = rekam.tingkat + 1;
+  const berikut = PUNISHMENTS[minTingkat];
+  if (!berikut) return `Sudah SP 3 (${ketAktif}) — perlu tindak lanjut lain`;
+  if (tingkatRekomDasar(dasar) > minTingkat) return `${dasar} (${ketAktif})`;
+  return `${berikut} (${ketAktif})`;
 }
 
 /* Muat rekam jejak untuk karyawan yang punya pelanggaran (kartu + ranking yang
@@ -743,8 +760,7 @@ watch(
 
 function bukaWaModal(r: BarisRekom) {
   waTarget.value = r;
-  const cocok = PUNISHMENTS.find((p) => r.rekom === p || r.rekom.includes(p));
-  waPunishment.value = cocok || "Pembinaan";  // fallback master
+  waPunishment.value = PUNISHMENTS[tingkatRekomDasar(r.rekom)] || "Pembinaan";
   waPhone.value = "";
   waRekomAsal.value = r.rekom;
   waModal.value = true;
@@ -1814,7 +1830,7 @@ onActivated(() => {
           <div class="wa-riwayat">
             <template v-if="waRiwayatLoading">Memuat rekam jejak punishment…</template>
             <template v-else-if="waRiwayat?.ada">
-              Punishment terakhir: <strong>{{ waRiwayat.label }}</strong> ({{ formatTanggal(waRiwayat.tanggal) }})
+              Punishment aktif: <strong>{{ waRiwayat.label }}</strong> ({{ formatTanggal(waRiwayat.tanggal) }}<template v-if="waRiwayat.periode2"> s.d. {{ formatTanggal(waRiwayat.periode2) }}</template>)
             </template>
             <template v-else>Belum ada riwayat punishment — semua tingkatan tersedia.</template>
           </div>
@@ -3000,18 +3016,20 @@ onActivated(() => {
 }
 .hrd-compact-row { margin-bottom: 14px; }
 .hrd-compact-card {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 14px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px 16px;
   border: 1px solid #d7dee8;
   border-radius: 10px;
   background: #fff;
   cursor: pointer;
   text-align: left;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-  max-width: 100%;
   font-family: inherit;
+  transition: border-color 150ms ease, background-color 150ms ease;
 }
 .hrd-compact-card:hover { border-color: #93b4d6; background: #f8fbff; }
 .hrd-compact-icon {
@@ -3025,7 +3043,7 @@ onActivated(() => {
 }
 .hrd-compact-icon.is-warn { background: #fff4e5; color: #c2410c; }
 .hrd-compact-icon.is-ok { background: #e8f5ec; color: #1f7a45; }
-.hrd-compact-body { min-width: 0; }
+.hrd-compact-body { flex: 1; min-width: 0; }
 .hrd-compact-top {
   display: flex;
   align-items: center;
@@ -3044,7 +3062,7 @@ onActivated(() => {
 .hrd-pill.is-hrd { background: #fef0c7; color: #92400e; border: 1px solid #f59e0b; }
 .hrd-pill.is-ok { background: #e8f5ec; color: #1f7a45; }
 .hrd-pill.is-warn { background: #f1f5f9; color: #334155; border: 1px dashed #64748b; }
-.hrd-compact-arrow { color: #94a3b8; flex: 0 0 auto; margin-left: 2px; }
+.hrd-compact-arrow { color: #94a3b8; flex: 0 0 auto; margin-left: auto; }
 
 :root[data-theme="dark"] .hrd-compact-card {
   background: var(--ds-surface-raised, #1d2b3e);

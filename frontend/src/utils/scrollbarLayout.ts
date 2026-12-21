@@ -13,6 +13,8 @@ export function installScrollbarLayout(root: HTMLElement) {
     spacer: HTMLDivElement;
     onScroll: () => void;
     onHorizontal: () => void;
+    isSyncing: () => boolean;
+    cleanup: () => void;
   }>();
   let frame = 0;
   let disposed = false;
@@ -48,6 +50,7 @@ export function installScrollbarLayout(root: HTMLElement) {
     if (!state) return;
     element.removeEventListener('scroll', state.onScroll);
     state.bar.removeEventListener('scroll', state.onHorizontal);
+    state.cleanup();
     state.bar.remove();
     element.classList.remove('split-scrollbar');
     element.style.removeProperty('--scrollbar-inset-left');
@@ -85,23 +88,43 @@ export function installScrollbarLayout(root: HTMLElement) {
         bar.append(spacer);
         element.classList.add('split-scrollbar');
         element.append(bar);
+        let source: 'el' | 'bar' | null = null;
+        let releaseTimer = 0;
+        const claim = (who: 'el' | 'bar') => {
+          source = who;
+          if (releaseTimer) window.clearTimeout(releaseTimer);
+          releaseTimer = window.setTimeout(() => {
+            source = null;
+            releaseTimer = 0;
+          }, 80);
+        };
         const onScroll = () => {
-          if (Math.abs(bar.scrollLeft - element.scrollLeft) > 0.5) bar.scrollLeft = element.scrollLeft;
+          if (source === 'bar') return;
+          claim('el');
+          if (Math.abs(bar.scrollLeft - element.scrollLeft) > 0.5) {
+            bar.scrollLeft = element.scrollLeft;
+          }
         };
         const onHorizontal = () => {
-          if (Math.abs(element.scrollLeft - bar.scrollLeft) > 0.5) element.scrollLeft = bar.scrollLeft;
-          onScroll();
+          if (source === 'el') return;
+          claim('bar');
+          if (Math.abs(element.scrollLeft - bar.scrollLeft) > 0.5) {
+            element.scrollLeft = bar.scrollLeft;
+          }
+        };
+        const cleanup = () => {
+          if (releaseTimer) window.clearTimeout(releaseTimer);
         };
         element.addEventListener('scroll', onScroll, { passive: true });
         bar.addEventListener('scroll', onHorizontal, { passive: true });
-        enhanced.set(element, { bar, spacer, onScroll, onHorizontal });
+        enhanced.set(element, { bar, spacer, onScroll, onHorizontal, isSyncing: () => source !== null, cleanup });
       }
       const current = enhanced.get(element)!;
       setStyle(element, '--scrollbar-inset-left', style.paddingLeft);
       setStyle(element, '--scrollbar-inset-bottom', style.paddingBottom);
       setStyle(current.bar, 'width', `${element.clientWidth}px`);
       setStyle(current.spacer, 'width', `${element.scrollWidth}px`);
-      current.onScroll();
+      if (!current.isSyncing()) current.onScroll();
     }
   }
   const mutations = new MutationObserver(records => {
@@ -120,7 +143,7 @@ export function installScrollbarLayout(root: HTMLElement) {
     if (changed) schedule();
   });
   scan(root);
-  mutations.observe(root, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'data-native-scrollbar'] });
+  mutations.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'data-native-scrollbar'] });
   window.addEventListener('resize', schedule, { passive: true });
   schedule();
   return () => {

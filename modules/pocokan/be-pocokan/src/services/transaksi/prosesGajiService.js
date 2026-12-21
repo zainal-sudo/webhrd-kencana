@@ -13,7 +13,7 @@ const getProsesGaji = async (pabKode, periode1, periode2) => {
      FROM tkaryawan k
      LEFT JOIN tbagian b ON b.bag_kode = k.kar_bag_kode
       WHERE ${semua ? "EXISTS (SELECT 1 FROM tpabrik p WHERE p.pab_kode = k.kar_pab_kode)" : "k.kar_pab_kode = ?"} AND k.kar_isaktif = 1
-     ORDER BY k.kar_kode`,
+     ORDER BY k.kar_pab_kode ASC, COALESCE(b.bag_nama, k.kar_bag_kode, '-') ASC, k.kar_nama ASC, k.kar_kode ASC`,
     semua ? [] : [pabKode]
   );
 
