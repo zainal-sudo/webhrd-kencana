@@ -543,7 +543,7 @@ onUnmounted(() => {
             Video: {{ panduanVideo.tersedia ? "Aktif" : "Belum diatur" }}
           </span>
           <span class="status-pill" :class="panduanManual.tersedia ? 'ok' : 'neutral'">
-            Manual: {{ panduanManual.tersedia ? (panduanManual.tipe === "pdf" ? "PDF" : "Link") : "Belum diatur" }}
+            Panduan: {{ panduanManual.tersedia ? (panduanManual.tipe === "pdf" ? "PDF" : "Link") : "Belum diatur" }}
           </span>
         </div>
         <MsIcon :name="panelPanduanTerbuka ? 'expand_less' : 'expand_more'" :size="18" />
@@ -551,7 +551,13 @@ onUnmounted(() => {
 
       <div v-if="panelPanduanTerbuka" class="panduan-body">
         <div class="panduan-col">
-          <label class="policy-label" for="video-tutorial-url">Video Tutorial (Link YouTube / Google Drive)</label>
+          <div class="panduan-col-head">
+            <label class="policy-label" for="video-tutorial-url">
+              <MsIcon name="play_circle" :size="15" />
+              <span>Video Tutorial</span>
+            </label>
+            <span class="panduan-sub">Link YouTube / Google Drive</span>
+          </div>
           <div class="policy-row">
             <input
               id="video-tutorial-url"
@@ -595,8 +601,11 @@ onUnmounted(() => {
         </div>
 
         <div class="panduan-col">
-          <div class="panduan-manual-head">
-            <span class="policy-label">User Manual SIP</span>
+          <div class="panduan-col-head">
+            <span class="policy-label">
+              <MsIcon name="description" :size="15" />
+              <span>Buku Panduan SIP</span>
+            </span>
             <div class="mode-switch">
               <button
                 type="button"
@@ -657,14 +666,23 @@ onUnmounted(() => {
           </div>
 
           <div v-else class="policy-row">
-            <input
-              ref="fileManualInput"
-              type="file"
-              accept="application/pdf,.pdf"
-              class="file-input"
-              :disabled="!bolehEdit || menyimpanPanduan === 'user_manual'"
-              @change="onPilihFileManual"
-            />
+            <label
+              class="file-picker"
+              :class="{ 'is-disabled': !bolehEdit || menyimpanPanduan === 'user_manual', 'has-file': !!fileManual }"
+            >
+              <input
+                ref="fileManualInput"
+                type="file"
+                accept="application/pdf,.pdf"
+                class="sr-only"
+                :disabled="!bolehEdit || menyimpanPanduan === 'user_manual'"
+                @change="onPilihFileManual"
+              />
+              <MsIcon name="upload_file" :size="15" class="file-picker-icon" />
+              <span class="file-picker-text">
+                {{ fileManual ? fileManual.name : "Pilih file PDF..." }}
+              </span>
+            </label>
             <button
               v-if="bolehEdit"
               type="button"
@@ -1315,8 +1333,8 @@ onUnmounted(() => {
 
 .panduan-body {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  gap: 12px;
   padding: 12px 14px 14px;
   border-top: 1px solid #e2e8f0;
   background: #f8fafc;
@@ -1325,33 +1343,52 @@ onUnmounted(() => {
 .panduan-col {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
+  padding: 11px 13px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
 }
 
-.panduan-manual-head {
+.panduan-col-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-height: 24px;
   flex-wrap: wrap;
+}
+
+.panduan-col-head .policy-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.panduan-sub {
+  font-size: 11.5px;
+  color: #64748b;
 }
 
 .mode-switch {
   display: inline-flex;
+  padding: 2px;
   border: 1px solid #cbd5e1;
-  border-radius: 6px;
-  overflow: hidden;
-  background: #ffffff;
+  border-radius: 7px;
+  background: #f1f5f9;
+  gap: 2px;
 }
 
 .mode-btn {
   border: none;
+  border-radius: 5px;
   background: transparent;
   padding: 3px 9px;
   font-size: 11px;
   font-weight: 700;
   color: #475569;
   cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
 .mode-btn.active {
@@ -1361,9 +1398,9 @@ onUnmounted(() => {
 
 .url-input {
   flex: 1;
-  min-width: 200px;
-  height: 30px;
-  padding: 0 9px;
+  min-width: 180px;
+  height: 32px;
+  padding: 0 10px;
   border: 1px solid #cbd5e1;
   border-radius: 6px;
   font-size: 12.5px;
@@ -1371,11 +1408,69 @@ onUnmounted(() => {
   background: #ffffff;
 }
 
-.file-input {
-  flex: 1;
-  min-width: 180px;
-  font-size: 12px;
-  color: #334155;
+.url-input:focus {
+  outline: none;
+  border-color: #1b5e9e;
+  box-shadow: 0 0 0 2px rgba(27, 94, 158, 0.14);
+}
+
+.file-picker {
+  flex: 1 1 110px;
+  min-width: 110px;
+  height: 32px;
+  padding: 0 9px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px dashed #94a3b8;
+  border-radius: 6px;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 12.5px;
+  cursor: pointer;
+  overflow: hidden;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.file-picker:hover:not(.is-disabled) {
+  border-color: #1b5e9e;
+  background: #f0f7ff;
+  color: #0f172a;
+}
+
+.file-picker.has-file {
+  border-style: solid;
+  border-color: #93c5fd;
+  background: #eff6ff;
+  color: #1e3a8a;
+}
+
+.file-picker.is-disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.file-picker-icon {
+  flex-shrink: 0;
+  color: #1b5e9e;
+}
+
+.file-picker-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .link-btn {
