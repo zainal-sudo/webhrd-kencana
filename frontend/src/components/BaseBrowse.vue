@@ -711,9 +711,11 @@ onActivated(() => {
     <!-- Toolbar -->
     <div ref="toolbar" class="toolbar">
       <div class="toolbar-left">
-        <span class="module-icon">
-          <MsIcon name="table_view" :size="16" />
-        </span>
+        <slot name="module-icon">
+          <span class="module-icon">
+            <MsIcon name="table_view" :size="16" />
+          </span>
+        </slot>
         <span class="module-title">{{ moduleTitle }}</span>
         <slot name="module-subtitle">
           <span v-if="moduleSubtitle" class="module-sub">{{ moduleSubtitle }}</span>

@@ -214,6 +214,10 @@ defineExpose({
     :extra-query="extraQuery"
     :row-class="isRiwayatNik ? undefined : kelasBaris"
   >
+    <template v-if="isApproval" #module-icon>
+      <img src="/img/sip.png" alt="Logo SIP" width="28" height="28" class="sip-title-logo" />
+    </template>
+
     <template v-if="isApproval && !hasFixedStatus" #toolbar-extra>
       <div class="status-filter">
         <span>Status</span>
@@ -273,6 +277,13 @@ defineExpose({
 </template>
 
 <style scoped>
+.sip-title-logo {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  display: block;
+  flex-shrink: 0;
+}
 .status-pill {
   display: inline-block;
   padding: 2px 8px;

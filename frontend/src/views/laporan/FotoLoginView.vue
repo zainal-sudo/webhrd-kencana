@@ -743,6 +743,10 @@ onUnmounted(() => {
         :per-page="25"
         @loaded="selectedIds = []"
       >
+        <template #module-icon>
+          <img src="/img/sip.png" alt="Logo SIP" width="28" height="28" class="sip-title-logo" />
+        </template>
+
         <template #toolbar-extra>
           <button
             v-if="bolehHapus && selectedIds.length > 0"
@@ -1296,6 +1300,14 @@ onUnmounted(() => {
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+
+.sip-title-logo {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  display: block;
+  flex-shrink: 0;
 }
 
 .panduan-card {
