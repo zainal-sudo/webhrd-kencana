@@ -14,7 +14,7 @@ import {
   tanggalDariSql,
   tanggalPanjang,
   teksTujuan,
-  unduhSuratPanggilan,
+  cetakSuratPanggilan,
   type SuratPanggilan,
 } from "@/utils/suratPanggilan";
 
@@ -97,6 +97,8 @@ async function load() {
 const dialog = ref(false);
 const menyusun = ref(false);
 const sumber = ref<TidakMasukRow | null>(null);
+/** Tahap surat yang dipilih HR di dialog (default mengikuti tahap karyawan saat itu). */
+const tahapDipilih = ref<1 | 2>(1);
 const nomor = ref("");
 /** True setelah HR mengetik nomor sendiri — otomatis tak lagi menimpanya. */
 const nomorDisentuh = ref(false);
@@ -132,8 +134,8 @@ function nomorOtomatis(): string {
 /** Rentang tanggal TIDAK MASUK untuk satu baris — dasar nomor yang melekat.
  *  4 tanggal kerja acuan (`acuan`, urut naik): tahap 4 hari = keempatnya,
  *  tahap 3 hari = 3 tanggal terbaru (aturan yang sama dengan backend). */
-function rentangTidakMasuk(r: TidakMasukRow): { awal: string; akhir: string } {
-  const n = Math.max(1, Number(r.Hari) || 3);
+function rentangTidakMasuk(r: TidakMasukRow, tahapOverride?: 1 | 2): { awal: string; akhir: string } {
+  const n = tahapOverride ? (tahapOverride === 2 ? 4 : 3) : Math.max(1, Number(r.Hari) || 3);
   const dipakai = acuan.value.slice(-Math.min(n, acuan.value.length || n));
   return { awal: dipakai[0] || "", akhir: dipakai[dipakai.length - 1] || "" };
 }
@@ -142,20 +144,20 @@ function rentangTidakMasuk(r: TidakMasukRow): { awal: string; akhir: string } {
 const rentangTampil = computed(() => {
   const r = sumber.value;
   if (!r) return "";
-  const { awal, akhir } = rentangTidakMasuk(r);
+  const { awal, akhir } = rentangTidakMasuk(r, tahapDipilih.value);
   if (!awal || !akhir) return "";
   return awal === akhir ? tglPendek(awal) : `${tglPendek(awal)} – ${tglPendek(akhir)}`;
 });
 
 /** Identitas surat yang dikirim ke server — nomor melekat pada data ini. */
 function identitasSurat(r: TidakMasukRow): Record<string, string | number> {
-  const { awal, akhir } = rentangTidakMasuk(r);
+  const { awal, akhir } = rentangTidakMasuk(r, tahapDipilih.value);
   return {
     nik: String(r.Nik || ""),
     nama: String(r.Nama || ""),
     tgl_awal: awal,
     tgl_akhir: akhir,
-    tahap: Number(r.Hari) === 4 ? 2 : 1,
+    tahap: tahapDipilih.value,
   };
 }
 
@@ -195,8 +197,9 @@ async function muatNomorPeek() {
   const r = sumber.value;
   if (!r) return;
   const bulan = bulanSurat();
+  const tahap = tahapDipilih.value;
   const d = await peekNomorDatabase(bulan, r);
-  if (!d || sumber.value !== r || bulanSurat() !== bulan) return; // dialog/tanggal berubah
+  if (!d || sumber.value !== r || bulanSurat() !== bulan || tahapDipilih.value !== tahap) return; // dialog/tanggal/tahap berubah
   const urut = Number(d.urut);
   const nomorDb =
     String(d.nomor || "") ||
@@ -217,7 +220,7 @@ const isiSurat = computed<SuratPanggilan | null>(() => {
   const r = sumber.value;
   if (!r) return null;
   return {
-    tahap: Number(r.Hari) === 4 ? 2 : 1,
+    tahap: tahapDipilih.value,
     nomor: nomor.value.trim() || nomorOtomatis(),
     nama: String(r.Nama || ""),
     alamat: String(r.Alamat || ""),
@@ -231,6 +234,7 @@ const isiSurat = computed<SuratPanggilan | null>(() => {
 
 function buatSurat(row: TidakMasukRow) {
   sumber.value = row;
+  tahapDipilih.value = Number(row.Hari) === 4 ? 2 : 1;
   tglSurat.value = sqlTanggal(new Date());
   nomorDisentuh.value = false;
   nomorKunci.value = "";
@@ -248,6 +252,16 @@ function buatSurat(row: TidakMasukRow) {
 watch(tglSurat, () => {
   if (nomorKunci.value) return; // nomor sudah diambil → tidak berubah lagi
   if (!nomorTersimpan.value && !nomorDisentuh.value) nomor.value = nomorOtomatis();
+  void muatNomorPeek();
+});
+
+/* Ganti SP 1 / SP 2 di dialog → lepas kunci nomor tahap sebelumnya lalu cek
+ * apakah tahap yang baru dipilih sudah pernah terbit di database. */
+watch(tahapDipilih, () => {
+  if (!dialog.value || !sumber.value) return;
+  nomorKunci.value = "";
+  nomorTersimpan.value = false;
+  if (!nomorDisentuh.value) nomor.value = nomorOtomatis();
   void muatNomorPeek();
 });
 
@@ -280,20 +294,19 @@ async function kunciNomor(): Promise<void> {
   nomor.value = nomorKunci.value;
 }
 
-async function unduh() {
+async function cetak() {
   if (menyusun.value) return;
   menyusun.value = true;
   try {
     await kunciNomor(); // ambil nomor database sekali per dialog
     const isi = isiSurat.value;
     if (!isi) return;
-    const berkas = await unduhSuratPanggilan(isi);
+    await cetakSuratPanggilan(isi);
     catatSuratTerbit(isi.tanggalSurat); // penanda cadangan lokal (fallback bila DB mati)
-    toast.success(`Surat panggilan ${isi.nama} berhasil diunduh (${berkas})`);
-    // Dialog DIBIARKAN TERBUKA supaya unduh ulang memakai nomor yang sama
+    // Dialog DIBIARKAN TERBUKA supaya cetak ulang memakai nomor yang sama
     // (nomor sudah dikunci di `nomorKunci`); HR menutupnya bila sudah selesai.
   } catch (e) {
-    toast.error(pickError(e) || "Gagal membuat PDF surat panggilan");
+    toast.error(pickError(e) || "Gagal menyiapkan cetak surat panggilan");
   } finally {
     menyusun.value = false;
   }
@@ -422,6 +435,38 @@ onMounted(load);
           </div>
 
           <div class="form-grid">
+            <div class="fld fld-nomor">
+              <span>Jenis surat panggilan</span>
+              <div class="tahap-pilih" role="radiogroup" aria-label="Pilih jenis surat panggilan">
+                <span
+                  class="tahap-slider"
+                  :class="tahapDipilih === 2 ? 'is-t2' : 'is-t1'"
+                  aria-hidden="true"
+                />
+                <button
+                  type="button"
+                  role="radio"
+                  :aria-checked="tahapDipilih === 1"
+                  class="tahap-opt"
+                  :class="{ aktif: tahapDipilih === 1, t1: tahapDipilih === 1 }"
+                  :disabled="menyusun"
+                  @click="tahapDipilih = 1"
+                >
+                  Panggilan 1 (SP 1)
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  :aria-checked="tahapDipilih === 2"
+                  class="tahap-opt"
+                  :class="{ aktif: tahapDipilih === 2, t2: tahapDipilih === 2 }"
+                  :disabled="menyusun"
+                  @click="tahapDipilih = 2"
+                >
+                  Panggilan 2 (SP 2 &middot; Mangkir)
+                </button>
+              </div>
+            </div>
             <label class="fld fld-nomor">
               <span>Nomor surat</span>
               <input
@@ -473,8 +518,8 @@ onMounted(load);
         <v-card-actions>
           <v-spacer />
           <v-btn variant="text" :disabled="menyusun" @click="dialog = false">Batal</v-btn>
-          <v-btn color="primary" variant="flat" :loading="menyusun" :disabled="menyusun" @click="unduh">
-            <MsIcon name="download" :size="15" />&nbsp; Unduh PDF
+          <v-btn color="primary" variant="flat" :loading="menyusun" :disabled="menyusun" @click="cetak">
+            <MsIcon name="print" :size="15" />&nbsp; Cetak
           </v-btn>
         </v-card-actions>
       </v-card>
@@ -731,6 +776,58 @@ onMounted(load);
 }
 .fld input:focus { outline: none; border-color: #3b5998; }
 .fld-nomor { grid-column: 1 / -1; }
+.tahap-pilih {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--ds-row-alt, #f1f5f9);
+  border: 1.5px solid #cbd5e1;
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+:global(:root[data-theme="dark"] .tahap-pilih) {
+  border-color: #475569;
+}
+.tahap-slider {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: calc(50% - 3px);
+  border-radius: 6px;
+  pointer-events: none;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), background-color 200ms ease, border-color 200ms ease, box-shadow 200ms ease;
+}
+.tahap-slider.is-t1 {
+  transform: translateX(0);
+  background: #fef3c7;
+  border: 1px solid #f59e0b;
+  box-shadow: 0 1px 4px rgba(245, 158, 11, 0.24);
+}
+.tahap-slider.is-t2 {
+  transform: translateX(100%);
+  background: #fee2e2;
+  border: 1px solid #ef4444;
+  box-shadow: 0 1px 4px rgba(239, 68, 68, 0.24);
+}
+.tahap-opt {
+  position: relative;
+  z-index: 1;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ds-text-secondary, #5a6a7e);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 180ms ease;
+}
+.tahap-opt:hover:not(:disabled):not(.aktif) { color: var(--ds-text, #1b2d4a); }
+.tahap-opt.aktif.t1 { color: #92400e; font-weight: 700; }
+.tahap-opt.aktif.t2 { color: #991b1b; font-weight: 700; }
+.tahap-opt:disabled { opacity: 0.6; cursor: default; }
 .hint-nomor {
   display: inline-flex;
   align-items: center;

@@ -254,12 +254,8 @@ function lebarRender(doc: jsPDF, teks: string): number {
   return (unit * internal.getFontSize()) / internal.scaleFactor;
 }
 
-/**
- * Susun & unduh Surat Panggilan Karyawan (A4, satu halaman).
- * Melempar bila gambar kop/stempel tidak dapat dimuat — penelepon menampilkan
- * pesan galat, jadi HR tidak menerima surat tanpa kop.
- */
-export async function unduhSuratPanggilan(s: SuratPanggilan): Promise<string> {
+/** Susun dokumen jsPDF Surat Panggilan Karyawan (A4, satu halaman). */
+async function susunDokumenSurat(s: SuratPanggilan): Promise<{ doc: jsPDF; berkas: string }> {
   const { jsPDF } = await import("jspdf");
   // Hanya logo kop yang dicetak — stempel HRD tidak lagi dipakai (blok tanda
   // tangan dikosongkan, lihat bawah).
@@ -387,7 +383,60 @@ export async function unduhSuratPanggilan(s: SuratPanggilan): Promise<string> {
 
   // Footer alamat pabrik dari dokumen Word sengaja TIDAK dibuat (permintaan).
 
-  const berkas = namaBerkasSurat(s);
+  return { doc, berkas: namaBerkasSurat(s) };
+}
+
+/**
+ * Susun & unduh Surat Panggilan Karyawan (A4, satu halaman).
+ * Melempar bila gambar kop tidak dapat dimuat.
+ */
+export async function unduhSuratPanggilan(s: SuratPanggilan): Promise<string> {
+  const { doc, berkas } = await susunDokumenSurat(s);
   doc.save(berkas);
+  return berkas;
+}
+
+/**
+ * Susun & cetak langsung Surat Panggilan Karyawan (A4, satu halaman)
+ * lewat dialog cetak browser tanpa mengunduh file terlebih dulu.
+ */
+export async function cetakSuratPanggilan(s: SuratPanggilan): Promise<string> {
+  const { doc, berkas } = await susunDokumenSurat(s);
+  doc.autoPrint();
+  const blob = doc.output("blob");
+  const url = URL.createObjectURL(blob);
+
+  const iframe = document.createElement("iframe");
+  iframe.style.position = "fixed";
+  iframe.style.right = "0";
+  iframe.style.bottom = "0";
+  iframe.style.width = "0";
+  iframe.style.height = "0";
+  iframe.style.border = "0";
+  iframe.src = url;
+
+  const bersihkan = () => {
+    window.setTimeout(() => {
+      iframe.remove();
+      URL.revokeObjectURL(url);
+    }, 1000);
+  };
+
+  iframe.onload = () => {
+    try {
+      const win = iframe.contentWindow;
+      if (!win) throw new Error("Frame cetak tidak tersedia");
+      win.addEventListener("afterprint", bersihkan, { once: true });
+      win.focus();
+      win.print();
+      // Cadangan bersih-bersih bila browser tidak memicu afterprint di iframe.
+      window.setTimeout(bersihkan, 60_000);
+    } catch {
+      bersihkan();
+      window.open(url, "_blank", "noopener");
+    }
+  };
+
+  document.body.appendChild(iframe);
   return berkas;
 }

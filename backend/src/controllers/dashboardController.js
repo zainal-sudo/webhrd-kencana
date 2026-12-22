@@ -35,11 +35,13 @@ const Q_BPJS_BELUM = `SELECT kar_Nik AS Nik, kar_nama AS Nama,
     AND DATE_ADD(CURDATE(), INTERVAL -30 DAY) > kar_tgl_masuk
     ORDER BY kar_tgl_masuk`
 
-// 4 tanggal absensi terakhir di luar Master Hari Libur — jendela acuan card
-// "Tidak Masuk" (tahap 1 = 3 hari, tahap 2 = 4 hari).
+// 4 tanggal absensi terakhir di luar hari Ahad dan Master Hari Libur
+// (Sabtu tetap dihitung hari kerja) — jendela acuan card "Tidak Masuk"
+// (tahap 1 = 3 hari, tahap 2 = 4 hari).
 const EMPAT_HARI_KERJA = `SELECT * FROM (
         SELECT DISTINCT tanggal FROM tabsensi
-        WHERE tanggal NOT IN (SELECT hl_tanggal FROM tharilibur)
+        WHERE DAYOFWEEK(tanggal) <> 1
+        AND tanggal NOT IN (SELECT hl_tanggal FROM tharilibur)
         ORDER BY tanggal DESC LIMIT 4) d`
 
 // 3 tanggal kerja TERBARU — bentuk DATAR (turunan bersarang ber-LIMIT di dalam
@@ -47,7 +49,8 @@ const EMPAT_HARI_KERJA = `SELECT * FROM (
 // Jendelanya sama dengan 3 teratas EMPAT_HARI_KERJA.
 const TIGA_HARI_KERJA = `SELECT * FROM (
         SELECT DISTINCT tanggal FROM tabsensi
-        WHERE tanggal NOT IN (SELECT hl_tanggal FROM tharilibur)
+        WHERE DAYOFWEEK(tanggal) <> 1
+        AND tanggal NOT IN (SELECT hl_tanggal FROM tharilibur)
         ORDER BY tanggal DESC LIMIT 3) d`
 
 /* "Tidak Masuk 3–4 Hari Berturut-turut" — dua tahap Surat Panggilan Karyawan
