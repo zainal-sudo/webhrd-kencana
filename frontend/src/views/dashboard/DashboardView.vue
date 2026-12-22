@@ -1292,7 +1292,7 @@ onActivated(() => {
       <button
         type="button"
         class="hrd-compact-card"
-        @click="bukaRoute('/transaksi/approval-hrd', 'Approval Final HRD')"
+        @click="bukaRoute('/transaksi/approval-hrd', 'SIP Approval')"
       >
         <div
           class="hrd-compact-icon"
@@ -1302,7 +1302,7 @@ onActivated(() => {
         </div>
         <div class="hrd-compact-body">
           <div class="hrd-compact-top">
-            <span class="hrd-compact-title">Approval Final HRD</span>
+            <span class="hrd-compact-title">SIP Approval</span>
             <span
               class="hrd-pill"
               :class="(ringkasanHrd?.total || 0) > 0 ? 'is-hrd' : 'is-ok'"

@@ -172,7 +172,7 @@ const routes = [
   {
     path: "/transaksi/approval-hrd",
     component: () => import("@/views/transaksi/ApprovalHrdView.vue"),
-    meta: { requiresAuth: true, title: "Approval Final HRD", form: "frmApprovalHrd" },
+    meta: { requiresAuth: true, title: "SIP Approval", form: "frmApprovalHrd" },
   },
   { path: "/transaksi/perubahan-status", component: () => import("@/views/transaksi/PerubahanStatusView.vue"), meta: { requiresAuth: true, title: "Perubahan Status", form: "frmPerubahanStatus" } },
   { path: "/transaksi/perubahan-status/form", component: () => import("@/views/transaksi/PerubahanStatusForm.vue"), meta: { requiresAuth: true, title: "Form Perubahan Status", form: "frmPerubahanStatus" } },

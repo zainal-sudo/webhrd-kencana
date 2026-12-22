@@ -66,7 +66,7 @@ const endpoint = computed(() =>
 
 const title = computed(() => {
   if (props.sectionTitle) return props.sectionTitle;
-  if (isApproval.value) return isIjin.value ? "Approval Final HRD — Ijin" : "Approval Final HRD — Lembur";
+  if (isApproval.value) return isIjin.value ? "SIP Approval — Ijin" : "SIP Approval — Lembur";
   return isIjin.value ? "Pengajuan Ijin — Aplikasi Karyawan" : "Pengajuan Lembur — Aplikasi Karyawan";
 });
 
@@ -183,8 +183,8 @@ function kelasBaris(row: Record<string, any>): string | undefined {
   return undefined;
 }
 
-function setelahApproval() {
-  browse.value?.refresh({ keepExpanded: true });
+function setelahApproval(payload?: { tiketSelesai?: boolean }) {
+  browse.value?.refresh({ keepExpanded: !payload?.tiketSelesai });
   emit("approved");
 }
 

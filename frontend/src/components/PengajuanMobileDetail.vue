@@ -26,7 +26,7 @@ const props = withDefaults(
   { mode: "monitor", bolehApprove: false }
 );
 
-const emit = defineEmits<{ (e: "approved"): void }>();
+const emit = defineEmits<{ (e: "approved", payload?: { tiketSelesai?: boolean }): void }>();
 const toast = useToast();
 
 const data = ref<any>(null);
@@ -761,7 +761,7 @@ async function kirim(aksi: "setuju" | "tolak") {
     selectedNiks.value = [];
     const statusBaru = String(res?.data?.status || "");
     const tiketSelesai = ["diterima", "ditolak", "sebagian", "dibatalkan"].includes(statusBaru);
-    emit("approved");
+    emit("approved", { tiketSelesai });
     if (!tiketSelesai) {
       await muat({ skipMedia: true });
     }
@@ -906,7 +906,7 @@ async function kirimHapus() {
     formHapus.value = false;
     alasanHapus.value = "";
     await muat();
-    emit("approved");
+    emit("approved", { tiketSelesai: true });
   } catch (e: any) {
     pesanAksi.value = e?.response?.data?.message || "Gagal membatalkan pengajuan.";
     toast.error(pesanAksi.value);
@@ -1107,7 +1107,7 @@ async function simpanUbah() {
     toast.success(res?.message || "Data pengajuan berhasil diperbarui.");
     modeUbah.value = false;
     await muat();
-    emit("approved");
+    emit("approved", { tiketSelesai: false });
   } catch (e) {
     const teks = getErrorMessage(e, "Gagal menyimpan perubahan data pengajuan");
     pesanAksi.value = teks;

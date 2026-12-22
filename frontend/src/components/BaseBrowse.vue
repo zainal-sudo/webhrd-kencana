@@ -353,12 +353,13 @@ async function fetchData(keepExpanded = false) {
   try {
     const { data } = await api.get(props.endpoint, { params: buildParams(true) });
     if (request !== loadRequest) return;
-    rows.value = data.data || [];
+    const nextRows = data.data || [];
     if (keepExpanded && expandedKeys.value.size > 0) {
-      const ada = new Set(rows.value.map((r) => r[props.primaryKey]));
+      const ada = new Set(nextRows.map((r: any) => r[props.primaryKey]));
       const next = new Set([...expandedKeys.value].filter((k) => ada.has(k)));
       if (next.size !== expandedKeys.value.size) expandedKeys.value = next;
     }
+    rows.value = nextRows;
     emit("loaded", data.pagination);
     // Foto yang sebelumnya gagal dimuat dicoba ulang — berkasnya bisa saja
     // baru saja diunggah/diperbaiki di server bukti.
@@ -589,7 +590,7 @@ function animateDetail(row: Element, done: () => void, opening: boolean) {
   cancelExpansion(row);
   const content = row.querySelector<HTMLElement>('.expanded-content');
   const cell = row.querySelector<HTMLElement>('td');
-  if (!props.animateExpansion || !content || !cell || !content.animate || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  if (!props.animateExpansion || !row.isConnected || !content || !cell || !content.animate || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
     done();
     return;
   }
@@ -611,7 +612,12 @@ function animateDetail(row: Element, done: () => void, opening: boolean) {
     if (expansionAnimations.get(row) !== animations) return;
     expansionAnimations.delete(row);
     done();
-  }).catch(() => { /* Vue cancelled this transition after a quick toggle. */ });
+  }).catch(() => {
+    if (expansionAnimations.get(row) === animations) {
+      expansionAnimations.delete(row);
+      if (!opening) done();
+    }
+  });
 }
 function enterDetail(row: Element, done: () => void) { animateDetail(row, done, true); }
 function leaveDetail(row: Element, done: () => void) { animateDetail(row, done, false); }

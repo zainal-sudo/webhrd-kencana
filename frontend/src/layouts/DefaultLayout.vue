@@ -59,7 +59,7 @@ let notifBusy = false;
 
 function bukaApprovalHrd() {
   tabsStore.stageTab({
-    title: "Approval Final HRD",
+    title: "SIP Approval",
     path: "/transaksi/approval-hrd",
     icon: "fact_check",
     closable: true,
