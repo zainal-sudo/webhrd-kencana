@@ -29,6 +29,7 @@ import {
     detailLembur as detailPengajuanLemburMobile,
     lampiranIjin as lampiranPengajuanIjinMobile,
     ringkasanAntrianHrd as ringkasanApprovalHrd,
+    antreanManagerHrd,
 } from '../controllers/transaksi/pengajuanMobileController.js'
 import { prosesApprovalHrdLokal, ubahApprovalHrdLokal, hapusApprovalHrdLokal } from '../controllers/transaksi/approvalHrdController.js'
 import {
@@ -240,6 +241,7 @@ const defaultStatusHrd = (req, _res, next) => {
         next()
     }
 r.get('/approval-hrd/ringkasan', wajibHak('frmApprovalHrd'), ringkasanApprovalHrd)
+r.get('/approval-hrd/antrean-manager', wajibHak('frmApprovalHrd'), antreanManagerHrd)
 r.get('/approval-hrd/ijin', wajibHak('frmApprovalHrd'), defaultStatusHrd, listPengajuanIjinMobile)
 r.get('/approval-hrd/ijin/lampiran/:id', wajibHak('frmApprovalHrd'), lampiranPengajuanIjinMobile)
 r.get('/approval-hrd/ijin/:tiket', wajibHak('frmApprovalHrd'), detailPengajuanIjinMobile)

@@ -235,6 +235,9 @@ defineExpose({
           @update:model-value="onStatusChange"
         />
       </div>
+      <div v-if="$slots['toolbar-right']" class="toolbar-right-slot">
+        <slot name="toolbar-right" />
+      </div>
     </template>
     <template #cell="{ row, column, text }">
       <span
@@ -332,6 +335,15 @@ defineExpose({
   gap: 6px;
   font-size: 12px;
   color: #334155;
+}
+:deep(.toolbar-right) {
+  width: 100%;
+}
+.toolbar-right-slot {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 .status-filter span { font-weight: 600; white-space: nowrap; }
 .hrd-select { min-width: 165px; --v-input-control-height: 30px; }

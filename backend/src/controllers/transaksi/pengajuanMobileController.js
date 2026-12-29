@@ -1345,3 +1345,90 @@ export const ringkasanAntrianHrd = async (_req, res, next) => {
         next(err)
     }
 }
+
+/**
+ * GET /transaksi/approval-hrd/antrean-manager
+ * Daftar Manager yang memiliki tiket izin/lembur berstatus `menunggu_manager`
+ * untuk kebutuhan tombol Notice WA di SIP Approval.
+ */
+export const antreanManagerHrd = async (_req, res, next) => {
+    try {
+        const [[ijinRows], [lemburRows]] = await Promise.all([
+            pool.query(
+                `SELECT pj_approver_nik AS nik, COUNT(*) AS jml
+                 FROM tpengajuan_ijin
+                 WHERE pj_status = 'menunggu_manager' AND pj_approver_nik IS NOT NULL AND pj_approver_nik <> ''
+                 GROUP BY pj_approver_nik`
+            ),
+            pool.query(
+                `SELECT pl_approver_nik AS nik, COUNT(*) AS jml
+                 FROM tpengajuan_lembur
+                 WHERE pl_status = 'menunggu_manager' AND pl_approver_nik IS NOT NULL AND pl_approver_nik <> ''
+                 GROUP BY pl_approver_nik`
+            ),
+        ])
+
+        const peta = new Map()
+        for (const r of ijinRows) {
+            const nik = String(r.nik || '').trim()
+            if (!nik) continue
+            const cur = peta.get(nik) || { ijin: 0, lembur: 0 }
+            cur.ijin += Number(r.jml || 0)
+            peta.set(nik, cur)
+        }
+        for (const r of lemburRows) {
+            const nik = String(r.nik || '').trim()
+            if (!nik) continue
+            const cur = peta.get(nik) || { ijin: 0, lembur: 0 }
+            cur.lembur += Number(r.jml || 0)
+            peta.set(nik, cur)
+        }
+
+        const niks = [...peta.keys()]
+        if (niks.length === 0) {
+            return success(res, { managers: [], sip_url: String(process.env.SIP_PUBLIC_URL || '').trim() })
+        }
+
+        const [karRows] = await pool.query(
+            `SELECT k.kar_Nik AS nik, k.kar_nama AS nama, k.kar_notelp AS telp,
+                    k.kar_jenkel AS jenkel, k.kar_pab_kode AS pabrik,
+                    p.pab_nama AS pabrik_nama, d.dep_nama AS departemen_nama,
+                    j.jab_nama AS jabatan_nama
+             FROM tkaryawan k
+             LEFT JOIN tpabrik p ON p.pab_kode = k.kar_pab_kode
+             LEFT JOIN tdepartemen d ON d.dep_kode = k.kar_dep_kode
+             LEFT JOIN tjabatan j ON j.jab_kode = k.kar_jab_kode
+             WHERE k.kar_Nik IN (?)`,
+            [niks]
+        )
+        const karMap = new Map(karRows.map((k) => [String(k.nik).trim(), k]))
+
+        const managers = niks
+            .map((nik) => {
+                const counts = peta.get(nik) || { ijin: 0, lembur: 0 }
+                const k = karMap.get(nik) || {}
+                return {
+                    nik,
+                    nama: String(k.nama || nik).trim(),
+                    telp: String(k.telp || '').trim() || null,
+                    jenkel: k.jenkel != null ? Number(k.jenkel) : null,
+                    pabrik: k.pabrik || null,
+                    pabrik_nama: k.pabrik_nama || null,
+                    departemen_nama: k.departemen_nama || null,
+                    jabatan_nama: k.jabatan_nama || null,
+                    ijin: counts.ijin,
+                    lembur: counts.lembur,
+                    total: counts.ijin + counts.lembur,
+                }
+            })
+            .filter((m) => m.total > 0)
+            .sort((a, b) => b.total - a.total || a.nama.localeCompare(b.nama))
+
+        success(res, {
+            managers,
+            sip_url: String(process.env.SIP_PUBLIC_URL || '').trim(),
+        })
+    } catch (err) {
+        next(err)
+    }
+}

@@ -149,6 +149,22 @@ export const usePermissionStore = defineStore("permission", {
           const [fotoLogin] = laporan.splice(fotoLoginIndex, 1);
           laporan.push(fotoLogin);
         }
+        // Riwayat Pengajuan SIP memakai hak akses yang sama dengan SIP Approval (frmApprovalHrd).
+        const approvalHrd = byKey
+          .get("transaksi")
+          ?.children?.find((m) => m.key === "frmApprovalHrd");
+        if (approvalHrd && !laporan.some((m) => m.key === "frmRiwayatPengajuanSip")) {
+          laporan.push({
+            key: "frmRiwayatPengajuanSip",
+            label: "Riwayat Pengajuan SIP",
+            icon: "history",
+            route: "/laporan/riwayat-pengajuan-sip",
+            form: "frmApprovalHrd",
+            can_insert: approvalHrd.can_insert,
+            can_edit: approvalHrd.can_edit,
+            can_delete: approvalHrd.can_delete,
+          });
+        }
       }
 
       // Hak Akses tidak punya baris tmenu sendiri (satu form `frmUser` dengan
