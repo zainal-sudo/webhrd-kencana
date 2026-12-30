@@ -55,8 +55,9 @@ function formatDurasiMenit(total) {
 }
 
 /**
- * Cek ketidaksesuaian jam mulai lembur terhadap jam pulang shift tiap NIK
- * (patokan: tabsensi.keluar, fallback tkaryawanjadwal -> tjadwal.jd_jamakhir terdekat).
+ * Cek ketidaksesuaian jam lembur terhadap absensi/shift tiap NIK:
+ * 1. Jam mulai lembur lebih awal dari jam pulang shift (tabsensi.keluar / tjadwal.jd_jamakhir).
+ * 2. Jam selesai lembur lebih lambat >30 menit dari scan pulang aktual (tabsensi.scan2).
  * Mengembalikan Map<nik, string[]> pesan peringatan.
  */
 async function hitungPeringatanJamShift(conn, detailRows) {
@@ -67,15 +68,19 @@ async function hitungPeringatanJamShift(conn, detailRows) {
 
     const [absRows] = await conn.query(
         `SELECT k.kar_Nik AS nik, DATE_FORMAT(a.tanggal, '%Y-%m-%d') AS tanggal,
-                TIME_FORMAT(a.keluar, '%H:%i') AS keluar
+                TIME_FORMAT(a.keluar, '%H:%i') AS keluar,
+                TIME_FORMAT(a.scan2, '%H:%i') AS scan2
          FROM tabsensi a
          INNER JOIN tkaryawan k ON k.kar_kode_absensi = a.nik
          WHERE k.kar_Nik IN (?) AND a.tanggal IN (?)`,
         [niks, tgls]
     )
     const absMap = new Map()
+    const scan2Map = new Map()
     for (const r of absRows) {
-        if (r.keluar && r.keluar !== '00:00') absMap.set(`${r.nik}|${r.tanggal}`, r.keluar)
+        const key = `${r.nik}|${r.tanggal}`
+        if (r.keluar && r.keluar !== '00:00') absMap.set(key, r.keluar)
+        if (r.scan2 && r.scan2 !== '00:00') scan2Map.set(key, r.scan2)
     }
 
     const [jdRows] = await conn.query(
@@ -93,44 +98,64 @@ async function hitungPeringatanJamShift(conn, detailRows) {
         jdMap.get(key).push(r.jam_akhir)
     }
 
+    const tambahPeringatan = (nik, teks) => {
+        if (!hasil.has(nik)) hasil.set(nik, [])
+        hasil.get(nik).push(teks)
+    }
+
     const multiTgl = tgls.length > 1
     for (const d of detailRows) {
-        if (Number(d.hari_libur) === 1) continue
         const nik = String(d.nik || '').trim()
         const tgl = tanggalTeks(d.tanggal)
         const jm = jamTeks(d.jam_mulai)?.slice(0, 5)
+        const ja = jamTeks(d.jam_akhir)?.slice(0, 5)
         const mMulai = menitDariJam(jm)
-        // Lembur sebelum jam 12 dianggap lembur pagi sebelum shift, bukan sesudah pulang shift.
-        if (mMulai === null || mMulai < 12 * 60) continue
+        const mAkhir = menitDariJam(ja)
+        const prefix = multiTgl && tgl ? `${tgl.slice(8, 10)}/${tgl.slice(5, 7)}: ` : ''
 
-        let jamPulang = absMap.get(`${nik}|${tgl}`) || null
-        if (!jamPulang) {
-            const shifts = jdMap.get(nik) || []
-            if (shifts.length === 1) {
-                jamPulang = shifts[0]
-            } else if (shifts.length > 1) {
-                let best = null
-                let bestDiff = Infinity
-                for (const s of shifts) {
-                    const ms = menitDariJam(s)
-                    if (ms === null) continue
-                    const diff = Math.abs(ms - mMulai)
-                    if (diff < bestDiff) {
-                        bestDiff = diff
-                        best = s
+        // 1. Cek jam mulai lembur vs jam pulang shift (bukan hari libur & bukan lembur pagi < 12:00).
+        if (Number(d.hari_libur) !== 1 && mMulai !== null && mMulai >= 12 * 60) {
+            let jamPulang = absMap.get(`${nik}|${tgl}`) || null
+            if (!jamPulang) {
+                const shifts = jdMap.get(nik) || []
+                if (shifts.length === 1) {
+                    jamPulang = shifts[0]
+                } else if (shifts.length > 1) {
+                    let best = null
+                    let bestDiff = Infinity
+                    for (const s of shifts) {
+                        const ms = menitDariJam(s)
+                        if (ms === null) continue
+                        const diff = Math.abs(ms - mMulai)
+                        if (diff < bestDiff) {
+                            bestDiff = diff
+                            best = s
+                        }
                     }
+                    jamPulang = best
                 }
-                jamPulang = best
+            }
+            const mPulang = menitDariJam(jamPulang)
+            if (mPulang !== null && mMulai < mPulang) {
+                const selisih = mPulang - mMulai
+                tambahPeringatan(
+                    nik,
+                    `${prefix}Jam pulang shift ${jamPulang}, lembur mulai ${jm} (kurang ${formatDurasiMenit(selisih)})`
+                )
             }
         }
-        const mPulang = menitDariJam(jamPulang)
-        if (mPulang === null || mMulai >= mPulang) continue
 
-        const selisih = mPulang - mMulai
-        const prefix = multiTgl && tgl ? `${tgl.slice(8, 10)}/${tgl.slice(5, 7)}: ` : ''
-        const teks = `${prefix}Jam pulang shift ${jamPulang}, lembur mulai ${jm} (kurang ${formatDurasiMenit(selisih)})`
-        if (!hasil.has(nik)) hasil.set(nik, [])
-        hasil.get(nik).push(teks)
+        // 2. Cek jam selesai lembur vs scan pulang aktual (toleransi 30 menit; lewati lembur lintas hari).
+        const lintasHari = mMulai !== null && mAkhir !== null && mAkhir < mMulai
+        const scan2 = scan2Map.get(`${nik}|${tgl}`) || null
+        const mScan2 = menitDariJam(scan2)
+        if (!lintasHari && mAkhir !== null && mScan2 !== null && mAkhir - mScan2 > 30) {
+            const selisihScan = mAkhir - mScan2
+            tambahPeringatan(
+                nik,
+                `${prefix}Scan pulang ${scan2}, lembur selesai ${ja} (kurang ${formatDurasiMenit(selisihScan)})`
+            )
+        }
     }
     return hasil
 }

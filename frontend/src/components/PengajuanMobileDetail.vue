@@ -298,6 +298,34 @@ function formatJamRingkas(v: unknown): string {
   return /^(\d{2}:\d{2}):00$/.test(s) ? s.slice(0, 5) : s;
 }
 
+function menitJam(v: unknown): number | null {
+  const m = /^(\d{2}):(\d{2})/.exec(String(v || "").trim());
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
+function isLintasHari(mulai: unknown, akhir: unknown): boolean {
+  const m1 = menitJam(mulai);
+  const m2 = menitJam(akhir);
+  return m1 !== null && m2 !== null && m2 < m1;
+}
+
+function tooltipLintasHari(tanggal: unknown, mulai: unknown, akhir: unknown): string {
+  const m1 = menitJam(mulai);
+  const m2 = menitJam(akhir);
+  if (m1 === null || m2 === null || m2 >= m1) return "";
+  const tot = 24 * 60 - m1 + m2;
+  const jam = Math.floor(tot / 60);
+  const sisa = tot % 60;
+  const dur = sisa > 0 ? `${jam} jam ${sisa} menit` : `${jam} jam`;
+  const ja = formatJamRingkas(akhir);
+  const iso = String(tanggal || "").slice(0, 10);
+  const mt = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!mt) return `Lintas hari: selesai pukul ${ja} keesokan harinya (${dur})`;
+  const d = new Date(Number(mt[1]), Number(mt[2]) - 1, Number(mt[3]) + 1);
+  const besok = `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`;
+  return `Lintas hari: selesai ${besok} pukul ${ja} (${dur})`;
+}
+
 function bersihkanLampiranBlobs() {
   for (const url of Object.values(lampiranBlobUrls.value)) {
     if (url) URL.revokeObjectURL(url);
@@ -1722,11 +1750,20 @@ onUnmounted(() => {
                     </template>
                     <template v-else>
                       <span class="mono-val">{{ formatTanggal(r.tanggal) }} · {{ formatJamRingkas(r.jam_mulai) }}–{{ formatJamRingkas(r.jam_akhir) }}</span>
-                      <span class="pill" :class="r.panggilan ? 'wait' : 'neutral'">
-                        {{ r.panggilan ? "Panggilan" : "Biasa" }}
-                      </span>
-                      <span v-if="r.hari_libur" class="pill hrd" style="margin-left: 4px">
-                        Hari Libur
+                      <span class="rincian-tags">
+                        <span class="pill-meta" :class="r.panggilan ? 'is-panggilan' : 'is-biasa'">
+                          {{ r.panggilan ? "Panggilan" : "Biasa" }}
+                        </span>
+                        <span v-if="r.hari_libur" class="pill-meta is-libur">
+                          Hari Libur
+                        </span>
+                        <span
+                          v-if="isLintasHari(r.jam_mulai, r.jam_akhir)"
+                          class="pill-meta is-lintas"
+                          :title="tooltipLintasHari(r.tanggal, r.jam_mulai, r.jam_akhir)"
+                        >
+                          Lintas Hari
+                        </span>
                       </span>
                       <span v-if="r.keterangan" class="muted">· {{ r.keterangan }}</span>
                     </template>
@@ -2210,6 +2247,30 @@ onUnmounted(() => {
 .pill.atasan { background: #e0f2fe; color: #0369a1; }
 .pill.neutral { background: #eef1f5; color: #475569; }
 
+.rincian-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.pill-meta {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+.pill-meta.is-biasa { background: #f1f5f9; border-color: #cbd5e1; color: #475569; }
+.pill-meta.is-panggilan { background: #fef3c7; border-color: #fcd34d; color: #92400e; }
+.pill-meta.is-libur { background: #ffedd5; border-color: #fdba74; color: #9a3412; }
+.pill-meta.is-lintas { background: #e0f2fe; border-color: #7dd3fc; color: #0369a1; }
+
 /* Compact lampiran */
 .lampiran { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
 .lampiran-item {
@@ -2633,6 +2694,10 @@ onUnmounted(() => {
 :root[data-theme="dark"] .pill.manager { background: rgba(139, 92, 246, 0.22); color: #c4b5fd; }
 :root[data-theme="dark"] .pill.atasan { background: rgba(14, 165, 233, 0.22); color: #7dd3fc; }
 :root[data-theme="dark"] .pill.neutral { background: rgba(148, 163, 184, 0.18); color: #cbd5e1; }
+:root[data-theme="dark"] .pill-meta.is-biasa { background: rgba(148, 163, 184, 0.16); border-color: rgba(148, 163, 184, 0.35); color: #cbd5e1; }
+:root[data-theme="dark"] .pill-meta.is-panggilan { background: rgba(245, 158, 11, 0.18); border-color: rgba(251, 191, 36, 0.45); color: #fcd34d; }
+:root[data-theme="dark"] .pill-meta.is-libur { background: rgba(249, 115, 22, 0.2); border-color: rgba(251, 146, 60, 0.5); color: #fdba74; }
+:root[data-theme="dark"] .pill-meta.is-lintas { background: rgba(14, 165, 233, 0.2); border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc; }
 :root[data-theme="dark"] .edit-box { background: rgba(59, 130, 246, 0.12); border-bottom-color: rgba(147, 197, 253, 0.3); }
 :root[data-theme="dark"] .edit-box-title { color: #bfdbfe; }
 :root[data-theme="dark"] .edit-grid-schedule { border-top-color: rgba(147, 197, 253, 0.25); }

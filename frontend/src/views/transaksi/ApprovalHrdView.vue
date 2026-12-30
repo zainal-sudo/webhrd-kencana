@@ -311,8 +311,18 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.approval-hrd { padding: 8px 10px 16px; background: var(--ds-bg, #e8ecf1); min-height: 100%; }
+.approval-hrd {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: 8px 10px 10px;
+  background: var(--ds-bg, #e8ecf1);
+  box-sizing: border-box;
+  overflow: hidden;
+}
 .tabs {
+  flex-shrink: 0;
   position: relative;
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -380,12 +390,19 @@ onUnmounted(() => {
 @media (prefers-reduced-motion: reduce) {
   .tab-slider, .tabs button, .tab-switch-enter-active, .tab-switch-leave-active { transition: none; }
 }
-.section + .section { margin-top: 14px; }
+.tab-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.section {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 .section :deep(.browse-module-title) { font-size: 15px; }
-/* Dua BaseBrowse bertumpuk dalam .content-area: bebaskan tinggi panel dan scroll chaining
-   vertikal agar roda mouse/trackpad di atas tabel atau dropdown tetap menggulir halaman. */
-.section :deep(.browse-panel) { height: auto; }
-.section :deep(.table-wrap) { flex: none; overscroll-behavior-y: auto; }
 
 .notice-mgr-btn {
   display: inline-flex;

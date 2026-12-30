@@ -51,8 +51,18 @@ const jenis = ref<"ijin" | "lembur">("ijin");
 </template>
 
 <style scoped>
-.riwayat-sip { padding: 8px 10px 16px; background: var(--ds-bg, #e8ecf1); min-height: 100%; }
+.riwayat-sip {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: 8px 10px 10px;
+  background: var(--ds-bg, #e8ecf1);
+  box-sizing: border-box;
+  overflow: hidden;
+}
 .tabs {
+  flex-shrink: 0;
   position: relative;
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -101,5 +111,16 @@ const jenis = ref<"ijin" | "lembur">("ijin");
 .tab-switch-leave-active { transition: opacity 160ms ease, transform 180ms ease; }
 .tab-switch-enter-from { opacity: 0; transform: translateY(4px); }
 .tab-switch-leave-to { opacity: 0; transform: translateY(-4px); }
-.section { margin-bottom: 14px; }
+.tab-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.section {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 </style>
